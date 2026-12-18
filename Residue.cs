@@ -1,0 +1,816 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.ServiceProcess;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+using Microsoft.Win32;
+
+namespace CleanUninstaller
+{
+    /// <summary>잔여물 판정: 안전(기본 체크) / 확인 필요(직접 체크) / 차단(선택 불가, 이유 표시)</summary>
+    enum Verdict { Safe, Confirm, Blocked }
+
+    /// <summary>
+    /// 0.3.0 잔여물 엔진. 이름 한 가지가 아니라 여러 근거(제거 전 등록 경로, 제작사\제품 구조, 등록 소멸,
+    /// 다른 프로그램의 사용 여부, 실행 중 프로세스)로 판정하고, 정리 직전에 같은 판정을 다시 합니다.
+    /// </summary>
+    static partial class Engine
+    {
+        // ───────────────────────── 이름 ─────────────────────────
+        static readonly HashSet<string> CorpWords = new HashSet<string>(new[] {
+            "llc","inc","incorporated","corp","corporation","co","company","ltd","limited","gmbh","ag","sa","sas","srl","bv",
+            "plc","kk","oy","ab","as","pty","주식회사","유한회사" });
+        static readonly HashSet<string> Generic = new HashSet<string>(new[] {
+            "update","updater","uninstall","uninstaller","common","commonfiles","shared","runtime","launcher","program","programs",
+            "plugin","plugins","settings","config","temp","cache","data","games","tools","driver","drivers","service","services",
+            "microsoft","windows","google","software","application","applications","system","packages","installer" });
+        static readonly string[] ReservedKeys = { "Microsoft", "Windows", "Classes", "Policies", "RegisteredApplications", "Clients", "Wow6432Node", "CleanUninstaller", "Intel", "AMD", "NVIDIA Corporation", "ODBC", "Khronos", "Partner" };
+
+        /// <summary>제작사 이름에서 LLC·Inc.·Corporation·주식회사 같은 법인 표기를 떼고 정규화합니다. "Google LLC" → "google"</summary>
+        public static string Vendor(string publisher)
+        {
+            var s = Regex.Replace(publisher ?? "", @"\(주\)|㈜|\(유\)", " ");
+            var words = Regex.Split(s.ToLowerInvariant(), @"[^\p{L}\p{N}]+").Where(w => w.Length > 0).ToList();
+            while (words.Count > 1 && CorpWords.Contains(words[words.Count - 1])) words.RemoveAt(words.Count - 1);
+            while (words.Count > 1 && CorpWords.Contains(words[0])) words.RemoveAt(0);
+            return string.Concat(words);
+        }
+
+        /// <summary>
+        /// 제품 이름 후보. Full: 전체 이름(버전·비트 표기 뺀 이름 포함) — 어디서든 강한 근거.
+        /// Short: 앞의 제작사 이름을 뗀 이름("Google Play Games" → "playgames") — 제작사 폴더 아래이거나 등록 경로일 때만 강한 근거.
+        /// </summary>
+        public static void ProductKeys(App a, out List<string> full, out List<string> shortKeys)
+        {
+            var f = new List<string>(); var sh = new List<string>();
+            Action<List<string>, string> add = (list, s) => { var n = Norm(s); if (n.Length >= 5 && !Generic.Contains(n) && !f.Contains(n) && !sh.Contains(n)) list.Add(n); };
+            string name = a.Name ?? "";
+            string bare = Regex.Replace(name, @"\s*\((x64|x86|64-bit|32-bit|64 bit|32 bit|beta|preview)\)|\s+(x64|x86)\b|\s+v?\d+(\.\d+)+.*$", "", RegexOptions.IgnoreCase).Trim();
+            add(f, name); add(f, bare);
+            string v = Vendor(a.Publisher);
+            if (v.Length >= 3)
+                foreach (var s in new[] { name, bare })
+                {
+                    var n = Norm(s);
+                    if (n.StartsWith(v) && n.Length - v.Length >= 5) add(sh, n.Substring(v.Length));
+                }
+            full = f; shortKeys = sh;
+        }
+
+        /// <summary>문자열 안에 폴더 경로가 "경로 단위로" 들어 있는지. "...\Play Games"는 "...\Play Games Beta"와 일치하지 않습니다.</summary>
+        public static bool RefersTo(string value, string dir)
+        {
+            if (string.IsNullOrEmpty(value) || dir.Length < 4) return false;
+            value = Environment.ExpandEnvironmentVariables(value);
+            int i = 0;
+            while ((i = value.IndexOf(dir, i, StringComparison.OrdinalIgnoreCase)) >= 0)
+            {
+                bool startOk = i == 0 || "\"' =,;\\?".IndexOf(value[i - 1]) >= 0; // \??\C:\... 형식 포함
+                int end = i + dir.Length;
+                bool endOk = end == value.Length || "\\\"',;".IndexOf(value[end]) >= 0;
+                if (startOk && endOk) return true;
+                i = end;
+            }
+            return false;
+        }
+
+        // ───────────────────────── 위치 ─────────────────────────
+        public static string LocalLow { get { return Path.Combine(Path.GetDirectoryName(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)), "LocalLow"); } }
+
+        /// <summary>바로가기를 찾고 정리할 수 있는 폴더(시작 메뉴 프로그램, 바탕 화면).</summary>
+        public static List<string> ShortcutDirs()
+        {
+            return new[] { Environment.SpecialFolder.CommonPrograms, Environment.SpecialFolder.Programs, Environment.SpecialFolder.CommonDesktopDirectory, Environment.SpecialFolder.DesktopDirectory }
+                .Select(x => Canon(Environment.GetFolderPath(x))).Where(x => x.Length > 3).Distinct(CI).ToList();
+        }
+
+        static bool SameVolume(string a, string b) { return CI.Equals(Path.GetPathRoot(a), Path.GetPathRoot(b)); }
+
+        /// <summary>주요 앱 폴더 밖이라도 등록된 설치 경로라면 허용할 수 있는지(드라이브 최상위·Windows·사용자 폴더 등 제외).</summary>
+        static bool OutsideFolderAllowed(string p)
+        {
+            if (p.Length < 4 || p.Count(c => c == '\\') < 2) return false; // C:\X 같은 최상위 폴더 제외
+            string win = Canon(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+            string users = Canon(Path.GetDirectoryName(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
+            if (Overlap(p, win) || Overlap(p, users) || Overlap(p, Canon(Data))) return false;
+            foreach (var r in Roots()) if (Overlap(p, r)) return false; // 주요 폴더 자체나 그 상위는 안 됨
+            try { var d = new DriveInfo(Path.GetPathRoot(p)); if (!d.IsReady || d.DriveType != DriveType.Fixed) return false; } catch { return false; }
+            return !Regex.IsMatch(p, @"(?i)\\(Windows|Users|ProgramData|Program Files|Program Files \(x86\)|System Volume Information|\$Recycle\.Bin|Recovery|PerfLogs|Documents and Settings)(\\|$)");
+        }
+
+        // ───────────────────────── 실행 중 프로세스 ─────────────────────────
+        [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder sb, ref int size);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+
+        public static List<string> RunningImages()
+        {
+            var list = new List<string>();
+            foreach (var p in Process.GetProcesses())
+            {
+                try
+                {
+                    IntPtr h = OpenProcess(0x1000, false, p.Id);
+                    if (h == IntPtr.Zero) continue;
+                    try { var sb = new StringBuilder(1024); int n = sb.Capacity; if (QueryFullProcessImageName(h, 0, sb, ref n)) list.Add(sb.ToString(0, n)); }
+                    finally { CloseHandle(h); }
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+            return list;
+        }
+
+        // ───────────────────────── 판정 ─────────────────────────
+        /// <summary>판정에 필요한 정보 한 묶음. 검사 때와 정리 직전에 새로 만듭니다.</summary>
+        internal sealed class Ctx
+        {
+            public App A; public bool Present; public List<App> Others; public List<string> Registered, Full, Short, Running;
+            public string VendorKey;
+            public HashSet<string> Dependents = new HashSet<string>(CI); // 다른 서비스가 의존하는 서비스 이름
+
+            public static Ctx Build(App a, List<App> apps, bool running = true)
+            {
+                var c = new Ctx { A = a, Present = Present(a) };
+                c.Others = apps.Where(b => b.Id != a.Id && !(b.Key == a.Key && b.Hive == a.Hive && b.View == a.View && b.Key.Length > 0)).ToList();
+                c.Registered = new[] { a.Location, Dir(Exe(a.Icon)), Dir(Exe(a.Command)) }.Where(RegisteredOk).Distinct(CI).ToList();
+                List<string> f, s; ProductKeys(a, out f, out s); c.Full = f; c.Short = s;
+                c.VendorKey = Vendor(a.Publisher);
+                c.Running = running ? RunningImages() : new List<string>();
+                try
+                {
+                    using (var b = Base(RegistryHive.LocalMachine, RegistryView.Registry64))
+                    using (var k = b.OpenSubKey(@"SYSTEM\CurrentControlSet\Services"))
+                        if (k != null)
+                            foreach (var n in k.GetSubKeyNames())
+                                using (var sk = k.OpenSubKey(n))
+                                {
+                                    var dep = sk == null ? null : sk.GetValue("DependOnService") as string[];
+                                    if (dep != null) foreach (var d in dep) c.Dependents.Add(d);
+                                }
+                }
+                catch { }
+                return c;
+            }
+
+            public string UsedByOther(string path, bool isFile)
+            {
+                foreach (var b in Others)
+                {
+                    if (!isFile && Overlap(path, b.Location)) return b.Name;
+                    if (isFile && b.Location.Length > 3 && (CI.Equals(Path.GetDirectoryName(path), b.Location) || Under(path, b.Location))) return b.Name;
+                    foreach (var e in new[] { Exe(b.Icon), Exe(b.Command) })
+                        if (e.Length > 3 && (isFile ? CI.Equals(e, path) : Under(e, path))) return b.Name;
+                }
+                return null;
+            }
+
+            public string RunningUnder(string path, bool isFile)
+            {
+                return Running.FirstOrDefault(x => isFile ? CI.Equals(x, path) : Under(x, path));
+            }
+        }
+
+        /// <summary>
+        /// 등록 경로로 인정할 폴더인지. 아이콘이나 제거 명령이 Windows 폴더(msiexec.exe 등)·주요 폴더 자체·공용/개인 폴더를
+        /// 가리키는 경우는 "이 프로그램의 폴더"가 아니므로 근거에서 뺍니다.
+        /// </summary>
+        public static bool RegisteredOk(string p)
+        {
+            if (p == null || p.Length <= 3) return false;
+            string win = Canon(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+            if (Overlap(p, win)) return false;
+            if (Roots().Any(r => CI.Equals(r, p) || Under(r, p))) return false;
+            if (Roots().Any(r => Under(p, r))) return !ProtectedPath(p);
+            return OutsideFolderAllowed(p);
+        }
+
+        static string Dir(string file) { try { return file.Length > 3 ? Canon(Path.GetDirectoryName(file)) : ""; } catch { return ""; } }
+
+        static Verdict Block(out string why, string reason) { why = reason; return Verdict.Blocked; }
+
+        /// <summary>프로그램 자체 상태 때문에 무엇도 정리할 수 없는 경우.</summary>
+        static bool OwnerBlocked(Ctx c, out string why)
+        {
+            why = null;
+            if (c.A.Protected) why = "조회 전용 (보호 항목 또는 수동 흔적 검사)";
+            else if (c.A.Store) why = "스토어 앱은 Windows 정상 제거만 지원";
+            else if (c.Present) why = "설치 등록이 아직 남아 있음 — 먼저 정상 제거한 뒤 다시 검사";
+            return why != null;
+        }
+
+        public static Verdict JudgeFolder(string p, Ctx c, out string why)
+        {
+            if (OwnerBlocked(c, out why)) return Verdict.Blocked;
+            if (!Directory.Exists(p)) return Block(out why, "이미 없음");
+            if (!NoLink(p)) return Block(out why, "연결 경로(정션/심볼릭 링크) 포함");
+            if (Overlap(p, Canon(Data))) return Block(out why, "CleanUninstaller 자체 폴더");
+            bool registered = c.Registered.Any(x => CI.Equals(x, p));
+            var root = Roots().FirstOrDefault(r => Under(p, r));
+            if (root == null) { if (!registered || !OutsideFolderAllowed(p)) return Block(out why, "주요 앱 폴더 밖 (등록된 설치 경로가 아님)"); }
+            else if (ProtectedPath(p)) return Block(out why, "Windows·공용·개인 폴더 보호");
+            if (!SameVolume(p, BackupRoot)) return Block(out why, "다른 드라이브 — 안전한 격리 이동 미지원");
+            var other = c.UsedByOther(p, false); if (other != null) return Block(out why, "다른 프로그램이 사용 중: " + other);
+            var run = c.RunningUnder(p, false); if (run != null) return Block(out why, "실행 중인 프로세스: " + Path.GetFileName(run));
+
+            string name = Norm(Path.GetFileName(p)), parent = Norm(Path.GetFileName(Path.GetDirectoryName(p)));
+            bool full = c.Full.Contains(name), sh = c.Short.Contains(name);
+            bool vendorChild = c.VendorKey.Length >= 3 && parent == c.VendorKey && (full || sh);
+            var ev = new List<string>();
+            if (registered) ev.Add("제거 전 등록 경로");
+            if (vendorChild) ev.Add("제작사\\제품 폴더");
+            else if (full) ev.Add("제품명 일치");
+            else if (sh) ev.Add("제품명 일부(제작사 제외) 일치");
+            ev.Add("설치 등록 없음");
+            if (root != null && (full || vendorChild || (registered && sh))) { why = "안전: " + string.Join(", ", ev); return Verdict.Safe; }
+            why = "확인 필요: " + string.Join(", ", ev) + (registered && !full && !sh ? " — 폴더 이름이 제품명과 다름" : "") + (root == null ? " — 주요 앱 폴더 밖" : "");
+            return Verdict.Confirm;
+        }
+
+        public static Verdict JudgeFile(string f, Ctx c, out string why)
+        {
+            if (OwnerBlocked(c, out why)) return Verdict.Blocked;
+            if (!File.Exists(f)) return Block(out why, "이미 없음");
+            if (!NoLink(f)) return Block(out why, "연결 경로 포함");
+            var root = Roots().FirstOrDefault(r => Under(f, r));
+            if (root == null || ProtectedPath(Path.GetDirectoryName(f))) return Block(out why, "주요 앱 폴더 밖이거나 보호 폴더");
+            if (!SameVolume(f, BackupRoot)) return Block(out why, "다른 드라이브 — 안전한 격리 이동 미지원");
+            var other = c.UsedByOther(f, true); if (other != null) return Block(out why, "다른 프로그램이 사용 중: " + other);
+            if (c.RunningUnder(f, true) != null) return Block(out why, "실행 중");
+            why = "확인 필요: 제거 전 등록된 제거/아이콘 파일, 설치 등록 없음";
+            return Verdict.Confirm;
+        }
+
+        public static Verdict JudgeShortcut(string lnk, string target, Ctx c, out string why)
+        {
+            if (OwnerBlocked(c, out why)) return Verdict.Blocked;
+            if (!File.Exists(lnk)) return Block(out why, "이미 없음");
+            if (!ShortcutDirs().Any(d => Under(lnk, d))) return Block(out why, "시작 메뉴·바탕 화면 밖");
+            if (!SameVolume(lnk, BackupRoot)) return Block(out why, "다른 드라이브");
+            target = Canon(target);
+            bool inRegistered = target.Length > 3 && c.Registered.Any(d => CI.Equals(target, d) || Under(target, d));
+            bool targetGone = target.Length > 3 && State(target) == "없음";
+            bool nameMatch = c.Full.Contains(Norm(Path.GetFileNameWithoutExtension(lnk))) || c.Short.Contains(Norm(Path.GetFileNameWithoutExtension(lnk)));
+            if (inRegistered && c.UsedByOther(target, true) == null) { why = "안전: 대상이 제거된 프로그램 폴더" + (targetGone ? "(대상 없음)" : ""); return Verdict.Safe; }
+            if (targetGone && nameMatch) { why = "안전: 대상 파일 없음, 이름 일치"; return Verdict.Safe; }
+            if (!targetGone) return Block(out why, "대상 파일이 있음 — 다른 프로그램일 수 있음");
+            why = "확인 필요: 대상 파일 없음"; return Verdict.Confirm;
+        }
+
+        public static Verdict JudgeReg(RegistryHive h, RegistryView v, string path, Ctx c, out string why)
+        {
+            if (OwnerBlocked(c, out why)) return Verdict.Blocked;
+            var parts = path.Split('\\');
+            if (parts.Length < 2 || parts.Length > 3 || !CI.Equals(parts[0], "SOFTWARE") || parts.Skip(1).Any(x => ReservedKeys.Any(r => CI.Equals(r, x))))
+                return Block(out why, "보호 레지스트리 위치");
+            using (var b = Base(h, v)) using (var k = b.OpenSubKey(path)) if (k == null) return Block(out why, "이미 없음");
+            string last = Norm(parts[parts.Length - 1]);
+            foreach (var o in c.Others)
+            {
+                List<string> of, os; ProductKeys(o, out of, out os);
+                if (of.Contains(last) || os.Contains(last)) return Block(out why, "같은 이름의 다른 프로그램 설치됨: " + o.Name);
+            }
+            if (parts.Length == 3)
+            {
+                if (c.VendorKey.Length >= 3 && Norm(parts[1]) == c.VendorKey && (c.Full.Contains(last) || c.Short.Contains(last)))
+                { why = "안전: 제작사\\제품 키, 설치 등록 없음"; return Verdict.Safe; }
+                return Block(out why, "제작사 이름 불일치");
+            }
+            if (c.Others.Any(o => Vendor(o.Publisher) == last)) return Block(out why, "다른 프로그램의 제작사 키");
+            if (c.Full.Contains(last)) { why = "안전: 제품명 키, 설치 등록 없음"; return Verdict.Safe; }
+            if (c.Short.Contains(last)) { why = "확인 필요: 제품명 일부 일치 키"; return Verdict.Confirm; }
+            return Block(out why, "이름 불일치");
+        }
+
+        const string ServicesKey = @"SYSTEM\CurrentControlSet\Services";
+
+        public static Verdict JudgeService(string name, Ctx c, out string why)
+        {
+            if (OwnerBlocked(c, out why)) return Verdict.Blocked;
+            if (name.IndexOf('\\') >= 0 || name.Length == 0) return Block(out why, "이름 오류");
+            using (var b = Base(RegistryHive.LocalMachine, RegistryView.Registry64))
+            using (var k = b.OpenSubKey(ServicesKey + "\\" + name))
+            {
+                if (k == null) return Block(out why, "이미 없음");
+                int type = 0; try { type = Convert.ToInt32(k.GetValue("Type", 0)); } catch { }
+                if ((type & 0x0B) != 0) return Block(out why, "드라이버 서비스 — 직접 확인 필요");
+                if ((type & 0x30) == 0) return Block(out why, "일반 서비스 형식이 아님");
+                string img = S(k, "ImagePath");
+                if (!c.Registered.Any(d => RefersTo(img, d))) return Block(out why, "실행 파일이 이 프로그램 폴더가 아님");
+                if (img.IndexOf("svchost", StringComparison.OrdinalIgnoreCase) >= 0) return Block(out why, "Windows 공용 서비스 호스트");
+                foreach (var o in c.Others) if (o.Location.Length > 3 && RefersTo(img, o.Location)) return Block(out why, "다른 프로그램 폴더 사용: " + o.Name);
+            }
+            if (c.Dependents.Contains(name)) return Block(out why, "다른 서비스가 이 서비스에 의존");
+            why = "확인 필요: 이 프로그램 폴더의 전용 서비스 — 중지 후 삭제(백업)";
+            return Verdict.Confirm;
+        }
+
+        public static Verdict Judge(Hit h, Ctx c, out string why)
+        {
+            switch (h.Kind)
+            {
+                case "폴더": return JudgeFolder(h.Path, c, out why);
+                case "파일": return JudgeFile(h.Path, c, out why);
+                case "바로가기": return JudgeShortcut(h.Path, h.Target, c, out why);
+                case "레지스트리": return JudgeReg(h.Hive, h.View, h.Path, c, out why);
+                case "서비스": return JudgeService(h.Path.Substring(h.Path.LastIndexOf('\\') + 1), c, out why);
+                case "등록 정보":
+                    if (!CanRemoveRegistration(h.Owner) || h.Path != h.Owner.Key) return Block(out why, "등록 정보 조건 불충족");
+                    why = h.Owner.Orphan ? "확인 필요: 삭제 의심 등록 정보" : "확인 필요: 등록 정보만 제거"; return Verdict.Confirm;
+                default: why = h.Why.Length > 0 ? h.Why : "조회 전용"; return Verdict.Blocked;
+            }
+        }
+
+        // ───────────────────────── 검사 ─────────────────────────
+        public static Report Scan(App a, List<App> apps, CancellationToken t, IProgress<string> prog, bool force)
+        {
+            var r = new Report(); var seen = new HashSet<string>(CI); var clock = Stopwatch.StartNew(); int count = 0;
+            prog.Report("판정 정보 준비");
+            var c = Ctx.Build(a, apps);
+            Func<bool> limit = () => { t.ThrowIfCancellationRequested(); if (++count > 50000 || clock.Elapsed.TotalSeconds > 40) { r.Truncated = true; return true; } return false; };
+            Action<string, string, string, RegistryHive, RegistryView, string> add = (kind, path, reason, h, v, target) =>
+            {
+                if (seen.Add(kind + "|" + h + "|" + v + "|" + path))
+                    r.Hits.Add(new Hit { Kind = kind, Path = path, Reason = reason, Hive = h, View = v, Owner = a, Target = target ?? "" });
+            };
+            Action<string, string, string> info = (kind, path, why) => { if (seen.Add(kind + "|" + path)) r.Hits.Add(new Hit { Kind = kind, Path = path, Reason = "참조", Why = why, Owner = a, Hive = RegistryHive.LocalMachine, View = RegistryView.Registry64 }); };
+
+            r.Notes.Add("설치 등록: " + (a.Store ? "스토어 앱" : c.Present ? "있음" : "없음"));
+            r.Notes.Add("제품명 기준: " + string.Join(", ", c.Full.Concat(c.Short)) + (c.VendorKey.Length > 0 ? " / 제작사 기준: " + c.VendorKey : ""));
+
+            // 1) 제거 전 등록 경로와 등록 파일
+            foreach (var p in new[] { a.Location, Exe(a.Icon), Exe(a.Command) }.Where(x => x.Length > 0).Distinct(CI))
+            {
+                t.ThrowIfCancellationRequested();
+                r.Notes.Add(p + " : " + State(p));
+                if (Directory.Exists(p)) add("폴더", p, "등록 경로", a.Hive, a.View, null);
+                else if (File.Exists(p))
+                {
+                    add("파일", p, "등록 실행/아이콘 파일", a.Hive, a.View, null);
+                    var parent = Path.GetDirectoryName(p);
+                    if (parent.Length > 3) add("폴더", parent, "등록 파일 상위 경로", a.Hive, a.View, null);
+                }
+            }
+
+            // 2) 주요 앱 폴더(Program Files, ProgramData, AppData Local/LocalLow/Roaming) 1~2단계
+            if (c.Full.Count + c.Short.Count > 0)
+                foreach (var root in Roots())
+                {
+                    if (limit()) break; prog.Report("폴더: " + root);
+                    try
+                    {
+                        foreach (var p in Directory.EnumerateDirectories(root))
+                        {
+                            if (limit()) break;
+                            string n = Norm(Path.GetFileName(p));
+                            if (c.Full.Contains(n)) add("폴더", p, "제품명 일치", a.Hive, a.View, null);
+                            else if (c.Short.Contains(n)) add("폴더", p, "제품명 일부 일치", a.Hive, a.View, null);
+                            else if (c.VendorKey.Length >= 4 && n == c.VendorKey)
+                            {
+                                try
+                                {
+                                    foreach (var q in Directory.EnumerateDirectories(p))
+                                    {
+                                        if (limit()) break;
+                                        string m = Norm(Path.GetFileName(q));
+                                        if (c.Full.Contains(m) || c.Short.Contains(m)) add("폴더", q, "제작사\\제품명 일치", a.Hive, a.View, null);
+                                    }
+                                }
+                                catch { r.Errors++; }
+                            }
+                        }
+                    }
+                    catch { r.Errors++; }
+                }
+
+            // 3) 시작 메뉴·바탕 화면 바로가기
+            prog.Report("바로가기 검사");
+            foreach (var d in ShortcutDirs())
+            {
+                if (limit()) break;
+                try
+                {
+                    foreach (var lnk in Directory.EnumerateFiles(d, "*.lnk", SearchOption.AllDirectories))
+                    {
+                        if (limit()) break;
+                        string target = LinkTarget(lnk);
+                        string ln = Norm(Path.GetFileNameWithoutExtension(lnk)), folder = Norm(Path.GetFileName(Path.GetDirectoryName(lnk)));
+                        bool byTarget = target.Length > 3 && c.Registered.Any(x => CI.Equals(Canon(target), x) || Under(Canon(target), x));
+                        bool byName = c.Full.Contains(ln) || c.Short.Contains(ln) || c.Full.Contains(folder) || c.Short.Contains(folder);
+                        if (byTarget || byName) add("바로가기", lnk, byTarget ? "대상이 등록 경로" : "이름 일치", RegistryHive.CurrentUser, RegistryView.Registry64, target);
+                    }
+                }
+                catch { r.Errors++; }
+            }
+
+            // 4) 레지스트리 SOFTWARE\제품, SOFTWARE\제작사\제품 (HKCU·HKLM, 64·32비트)
+            if (c.Full.Count + c.Short.Count > 0)
+                foreach (var h in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
+                    foreach (var v in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+                    {
+                        if (h == RegistryHive.CurrentUser && v == RegistryView.Registry32) continue; // HKCU\SOFTWARE는 32/64비트 공용 → 중복 방지
+                        if (limit()) break; prog.Report("레지스트리: " + h + " / " + v);
+                        try
+                        {
+                            using (var b = Base(h, v)) using (var sw = b.OpenSubKey("SOFTWARE"))
+                            {
+                                if (sw == null) continue;
+                                foreach (var n in sw.GetSubKeyNames())
+                                {
+                                    if (limit()) break;
+                                    string nn = Norm(n), key = "SOFTWARE\\" + n;
+                                    if (c.Full.Contains(nn) || c.Short.Contains(nn)) add("레지스트리", key, "제품명 키", h, v, null);
+                                    if (c.VendorKey.Length >= 3 && nn == c.VendorKey)
+                                        using (var vendor = sw.OpenSubKey(n))
+                                            if (vendor != null)
+                                                foreach (var sub in vendor.GetSubKeyNames())
+                                                {
+                                                    if (limit()) break;
+                                                    var sn = Norm(sub);
+                                                    if (c.Full.Contains(sn) || c.Short.Contains(sn)) add("레지스트리", key + "\\" + sub, "제작사\\제품 키", h, v, null);
+                                                }
+                                }
+                            }
+                        }
+                        catch { r.Errors++; }
+                    }
+
+            // 5) 서비스(정리 가능) · CLSID/셸/자동 실행 · 예약 작업(조회 전용). 등록 경로를 "경로 단위"로 비교합니다.
+            if (c.Registered.Count > 0)
+            {
+                prog.Report("서비스 검사");
+                try
+                {
+                    using (var b = Base(RegistryHive.LocalMachine, RegistryView.Registry64)) using (var k = b.OpenSubKey(ServicesKey))
+                        if (k != null)
+                            foreach (var n in k.GetSubKeyNames())
+                            {
+                                if (limit()) break;
+                                using (var sk = k.OpenSubKey(n))
+                                    if (sk != null && c.Registered.Any(d => RefersTo(S(sk, "ImagePath"), d)))
+                                        add("서비스", ServicesKey + "\\" + n, "실행 파일이 등록 경로", RegistryHive.LocalMachine, RegistryView.Registry64, null);
+                            }
+                }
+                catch { r.Errors++; }
+
+                foreach (var root in new[] { @"SOFTWARE\Classes\CLSID", @"SOFTWARE\Classes\*\shell", @"SOFTWARE\Classes\Directory\shell", @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run" })
+                {
+                    if (limit()) break; prog.Report("참조 검사: " + root);
+                    try
+                    {
+                        using (var b = Base(RegistryHive.LocalMachine, RegistryView.Registry64)) using (var k = b.OpenSubKey(root))
+                        {
+                            if (k == null) continue;
+                            foreach (var n in k.GetValueNames()) { if (limit()) break; if (c.Registered.Any(d => RefersTo(S(k, n), d))) info("시스템 참조(조회)", root + " [" + n + "]", "조회 전용 — 직접 확인 필요"); }
+                            foreach (var n in k.GetSubKeyNames())
+                            {
+                                if (limit()) break;
+                                using (var sk = k.OpenSubKey(n))
+                                {
+                                    if (sk == null) continue;
+                                    var values = new List<string> { S(sk, "") };
+                                    foreach (var cn in new[] { "InprocServer32", "LocalServer32", "command" }) using (var sub = sk.OpenSubKey(cn)) if (sub != null) values.Add(S(sub, ""));
+                                    if (values.Any(x => c.Registered.Any(d => RefersTo(x, d)))) info("시스템 참조(조회)", root + "\\" + n, "조회 전용 — 직접 확인 필요");
+                                }
+                            }
+                        }
+                    }
+                    catch { r.Errors++; }
+                }
+
+                prog.Report("예약 작업 검사");
+                try
+                {
+                    string tasks = Path.Combine(Sys, "Tasks");
+                    foreach (var f in Directory.EnumerateFiles(tasks, "*", SearchOption.AllDirectories))
+                    {
+                        if (limit()) break;
+                        try
+                        {
+                            if (new FileInfo(f).Length > 1024 * 1024) continue;
+                            var xml = File.ReadAllText(f);
+                            foreach (Match m in Regex.Matches(xml, @"<(Command|WorkingDirectory)>([^<]+)</"))
+                                if (c.Registered.Any(d => RefersTo(m.Groups[2].Value, d))) { info("예약 작업(조회)", f.Substring(tasks.Length), "조회 전용 — 작업 스케줄러에서 직접 삭제"); break; }
+                        }
+                        catch { }
+                    }
+                }
+                catch { r.Errors++; }
+            }
+
+            if (force && !a.Protected && !a.Hidden && !a.Msi && !a.Store && a.Orphan && Present(a))
+                add("등록 정보", a.Key, "삭제 의심 등록 정보", a.Hive, a.View, null);
+
+            // 판정
+            prog.Report("판정");
+            foreach (var h in r.Hits) { string why; h.Verdict = Judge(h, c, out why); h.Why = why; h.Allowed = h.Verdict != Verdict.Blocked; }
+            // 정리 가능한 폴더 안에 있는 다른 후보는 그 폴더와 함께 정리되므로 따로 선택하지 않습니다.
+            var folders = r.Hits.Where(x => x.Kind == "폴더" && x.Allowed).Select(x => x.Path).ToList();
+            foreach (var h in r.Hits)
+                if ((h.Kind == "폴더" || h.Kind == "파일") && folders.Any(f => Under(h.Path, f)))
+                { h.Verdict = Verdict.Blocked; h.Allowed = false; h.Why = "상위 폴더 정리에 포함됨"; }
+
+            r.Notes.Add("범위: 등록 경로, 주요 앱 폴더 1~2단계(LocalLow 포함), 시작 메뉴·바탕 화면 바로가기, SOFTWARE 제품/제작사 키, 서비스, 일부 시스템 참조·예약 작업(조회). 전체 디스크 검사 아님.");
+            if (r.Truncated) r.Notes.Add("검사 한도 도달: 일부 범위 미검사");
+            if (r.Errors > 0) r.Notes.Add("조회 오류/접근 제한: " + r.Errors);
+            return r;
+        }
+
+        /// <summary>바로가기(.lnk)의 대상 경로. 읽지 못하면 빈 문자열.</summary>
+        public static string LinkTarget(string lnk)
+        {
+            object shell = null, link = null;
+            try
+            {
+                var type = Type.GetTypeFromProgID("WScript.Shell");
+                if (type == null) return "";
+                shell = Activator.CreateInstance(type);
+                link = type.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
+                return Convert.ToString(link.GetType().InvokeMember("TargetPath", System.Reflection.BindingFlags.GetProperty, null, link, null)) ?? "";
+            }
+            catch { return ""; }
+            finally
+            {
+                try { if (link != null) Marshal.FinalReleaseComObject(link); } catch { }
+                try { if (shell != null) Marshal.FinalReleaseComObject(shell); } catch { }
+            }
+        }
+
+        // ───────────────────────── 제거 프로그램 대기 (A3) ─────────────────────────
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr attr, string name);
+        [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+        [DllImport("kernel32.dll")] static extern bool QueryInformationJobObject(IntPtr job, int infoClass, out JobAccounting info, int size, IntPtr ret);
+        [StructLayout(LayoutKind.Sequential)]
+        struct JobAccounting { public long TotalUser, TotalKernel, PeriodUser, PeriodKernel; public uint PageFaults, TotalProcesses, ActiveProcesses, Terminated; }
+
+        static uint Active(IntPtr job)
+        {
+            JobAccounting info;
+            return QueryInformationJobObject(job, 1, out info, Marshal.SizeOf(typeof(JobAccounting)), IntPtr.Zero) ? info.ActiveProcesses : 0;
+        }
+
+        /// <summary>
+        /// 제거 프로그램을 실행하고, 그 프로그램이 다시 띄운 하위 프로세스(예: 임시 폴더에 복사된 제거기)까지 끝날 때까지 기다립니다.
+        /// 등록 정보가 사라진 뒤에도 하위 프로세스(설문 페이지 등)가 남아 있으면 5초 뒤 더 기다리지 않습니다.
+        /// 마지막으로 등록 정보가 사라질 때까지 최대 15초 더 확인합니다.
+        /// </summary>
+        static int RunTracked(ProcessStartInfo psi, App a)
+        {
+            IntPtr job = CreateJobObject(IntPtr.Zero, null);
+            try
+            {
+                using (var p = Process.Start(psi))
+                {
+                    bool tracked = job != IntPtr.Zero && AssignProcessToJobObject(job, p.Handle);
+                    p.WaitForExit();
+                    int code = p.ExitCode;
+                    if (tracked)
+                    {
+                        var w = Stopwatch.StartNew(); double goneAt = -1;
+                        while (Active(job) > 0 && w.Elapsed.TotalMinutes < 30)
+                        {
+                            if (!Present(a)) { if (goneAt < 0) goneAt = w.Elapsed.TotalSeconds; else if (w.Elapsed.TotalSeconds - goneAt > 5) { Log("하위 프로세스가 남았지만 등록이 사라져 대기 종료: " + a.Name); break; } }
+                            Thread.Sleep(500);
+                        }
+                        if (w.Elapsed.TotalSeconds > 1) Log("하위 프로세스 대기 " + (int)w.Elapsed.TotalSeconds + "초: " + a.Name);
+                    }
+                    if (code == 0) for (int i = 0; i < 30 && Present(a); i++) Thread.Sleep(500);
+                    return code;
+                }
+            }
+            finally { if (job != IntPtr.Zero) CloseHandle(job); }
+        }
+
+        // ───────────────────────── 정리 ─────────────────────────
+        [DllImport("advapi32.dll", SetLastError = true)] static extern IntPtr OpenSCManager(string machine, string db, uint access);
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr OpenService(IntPtr scm, string name, uint access);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool DeleteService(IntPtr svc);
+        [DllImport("advapi32.dll")] static extern bool CloseServiceHandle(IntPtr h);
+
+        static void DeleteServiceByName(string name)
+        {
+            using (var sc = new ServiceController(name))
+            {
+                sc.Refresh();
+                if (sc.Status != ServiceControllerStatus.Stopped)
+                {
+                    if (sc.Status != ServiceControllerStatus.StopPending) sc.Stop();
+                    sc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30));
+                }
+            }
+            IntPtr scm = OpenSCManager(null, null, 0x0001);
+            if (scm == IntPtr.Zero) throw new Exception("서비스 관리자 열기 실패");
+            try
+            {
+                IntPtr svc = OpenService(scm, name, 0x10000);
+                if (svc == IntPtr.Zero) throw new Exception("서비스 열기 실패(" + Marshal.GetLastWin32Error() + ")");
+                try { if (!DeleteService(svc)) { int err = Marshal.GetLastWin32Error(); if (err != 1072) throw new Exception("서비스 삭제 실패(" + err + ")"); } }
+                finally { CloseServiceHandle(svc); }
+            }
+            finally { CloseServiceHandle(scm); }
+        }
+
+        static int Order(Hit h)
+        {
+            switch (h.Kind) { case "서비스": return 0; case "바로가기": return 1; case "파일": return 2; case "폴더": return 3; default: return 4; }
+        }
+
+        static void CheckTree(string root)
+        {
+            var pending = new Stack<string>(); pending.Push(root); int count = 0;
+            while (pending.Count > 0)
+            {
+                var p = pending.Pop();
+                foreach (var q in Directory.EnumerateFileSystemEntries(p))
+                {
+                    if (++count > 100000) throw new Exception("폴더 검증 한도 초과(10만 항목)");
+                    var at = File.GetAttributes(q);
+                    if ((at & FileAttributes.ReparsePoint) != 0) throw new Exception("연결 경로 포함");
+                    if ((at & FileAttributes.Directory) != 0) pending.Push(q);
+                }
+            }
+        }
+
+        /// <summary>선택한 후보를 백업(격리) 후 정리합니다. 각 항목은 정리 직전에 다시 판정하며, 차단으로 바뀌면 건너뜁니다.</summary>
+        public static string Cleanup(List<Hit> hits, List<App> apps, IProgress<string> prog)
+        {
+            Directory.CreateDirectory(BackupRoot);
+            if (!NoLink(BackupRoot)) throw new Exception("백업 경로 보호");
+            var dir = Path.Combine(BackupRoot, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            var entries = new List<Backup>(); int done = 0, fail = 0; var details = new List<string>();
+            var ctxs = new Dictionary<App, Ctx>();
+            var shortcutParents = new HashSet<string>(CI);
+            foreach (var h in hits.OrderBy(Order))
+            {
+                try
+                {
+                    prog.Report("백업/정리: " + h.Path);
+                    Ctx c; if (!ctxs.TryGetValue(h.Owner, out c)) ctxs[h.Owner] = c = Ctx.Build(h.Owner, apps);
+                    else c.Running = RunningImages();
+                    string why; if (Judge(h, c, out why) == Verdict.Blocked) throw new Exception("재검증 실패: " + why);
+                    var e = new Backup { Kind = h.Kind, Path = h.Path, BackupName = Guid.NewGuid().ToString("N"), Hive = h.Hive.ToString(), View = h.View.ToString(), State = "prepared" };
+                    if (h.Kind == "폴더")
+                    {
+                        CheckTree(h.Path);
+                        entries.Add(e); Manifest(dir, entries);
+                        Directory.Move(h.Path, Path.Combine(dir, e.BackupName));
+                        e.State = "moved"; Manifest(dir, entries);
+                        if (Directory.Exists(h.Path)) throw new Exception("원래 경로 남음");
+                    }
+                    else if (h.Kind == "파일" || h.Kind == "바로가기")
+                    {
+                        entries.Add(e); Manifest(dir, entries);
+                        File.Move(h.Path, Path.Combine(dir, e.BackupName));
+                        e.State = "moved"; Manifest(dir, entries);
+                        if (File.Exists(h.Path)) throw new Exception("원래 파일 남음");
+                        if (h.Kind == "바로가기") shortcutParents.Add(Path.GetDirectoryName(h.Path));
+                    }
+                    else if (h.Kind == "레지스트리" || h.Kind == "등록 정보" || h.Kind == "서비스")
+                    {
+                        var hive = h.Kind == "서비스" ? RegistryHive.LocalMachine : h.Hive;
+                        var view = h.Kind == "서비스" ? RegistryView.Registry64 : h.View;
+                        e.BackupName += ".reg"; string path = Path.Combine(dir, e.BackupName);
+                        if (Reg("export " + Q(Native(hive, h.Path)) + " " + Q(path) + " /y /reg:" + (view == RegistryView.Registry32 ? "32" : "64")) != 0 || !File.Exists(path)) throw new Exception("레지스트리 백업 실패");
+                        entries.Add(e); Manifest(dir, entries);
+                        if (h.Kind == "서비스")
+                        {
+                            string name = h.Path.Substring(h.Path.LastIndexOf('\\') + 1);
+                            DeleteServiceByName(name);
+                            e.State = "moved"; Manifest(dir, entries);
+                            bool gone = false;
+                            for (int i = 0; i < 20 && !gone; i++) { using (var b = Base(hive, view)) using (var k = b.OpenSubKey(h.Path)) gone = k == null; if (!gone) Thread.Sleep(250); }
+                            if (!gone) details.Add("알림: " + name + " 서비스는 삭제 예약됨 — 재부팅 후 완전히 사라집니다.");
+                        }
+                        else
+                        {
+                            using (var b = Base(hive, view)) b.DeleteSubKeyTree(h.Path, false);
+                            e.State = "moved"; Manifest(dir, entries);
+                            using (var b = Base(hive, view)) using (var k = b.OpenSubKey(h.Path)) if (k != null) throw new Exception("레지스트리 항목 남음");
+                        }
+                    }
+                    else throw new Exception("지원하지 않는 정리");
+                    done++; details.Add("성공: " + h.Kind + " " + h.Path); Log(details.Last());
+                }
+                catch (Exception ex) { fail++; details.Add("실패: " + h.Kind + " " + h.Path + " / " + ex.Message); Log(details.Last()); }
+            }
+            // 바로가기를 옮긴 뒤 비게 된 시작 메뉴 하위 폴더 정리(복원 시 다시 만듦)
+            var programs = new[] { Environment.SpecialFolder.CommonPrograms, Environment.SpecialFolder.Programs }.Select(x => Canon(Environment.GetFolderPath(x))).ToList();
+            foreach (var p in shortcutParents)
+            {
+                try
+                {
+                    if (programs.Any(x => Under(p, x)) && NoLink(p) && !Directory.EnumerateFileSystemEntries(p).Any())
+                    {
+                        var e = new Backup { Kind = "빈 폴더", Path = p, BackupName = Guid.NewGuid().ToString("N"), Hive = "", View = "", State = "prepared" };
+                        entries.Add(e); Manifest(dir, entries); Directory.Delete(p, false); e.State = "moved"; Manifest(dir, entries);
+                        details.Add("성공: 빈 시작 메뉴 폴더 " + p);
+                    }
+                }
+                catch (Exception ex) { details.Add("알림: 빈 폴더 정리 못함 " + p + " / " + ex.Message); }
+            }
+            return "정리 성공 " + done + "개 / 실패 " + fail + "개\r\n백업: " + dir + "\r\n" + string.Join("\r\n", details);
+        }
+
+        // ───────────────────────── 복원 ─────────────────────────
+        static bool FileDestAllowed(string dest)
+        {
+            var parent = Path.GetDirectoryName(dest);
+            if (ShortcutDirs().Any(d => CI.Equals(parent, d) || Under(dest, d))) return true;
+            return Roots().Any(r => Under(dest, r)) && !ProtectedPath(parent);
+        }
+
+        public static string Restore(string file, IProgress<string> prog)
+        {
+            file = Canon(file);
+            if (!Under(file, Canon(BackupRoot)) || !NoLink(file) || Path.GetFileName(file) != "manifest.json") throw new Exception("0.2.0 이후 백업(BackupsV2)만 복원 가능");
+            var entries = new JavaScriptSerializer().Deserialize<List<Backup>>(File.ReadAllText(file));
+            string dir = Path.GetDirectoryName(file);
+            int ok = 0, fail = 0, skipped = 0; bool reboot = false; var details = new List<string>();
+            // 정리의 반대 순서: 빈 폴더 → 폴더 → 파일/바로가기 → 레지스트리 → 서비스
+            Func<Backup, int> order = e => e.Kind == "빈 폴더" ? 0 : e.Kind == "폴더" ? 1 : e.Kind == "파일" || e.Kind == "바로가기" ? 2 : e.Kind == "서비스" ? 4 : 3;
+            foreach (var e in entries.OrderBy(order))
+            {
+                try
+                {
+                    prog.Report("복원: " + e.Path);
+                    if (e.State == "restored") { skipped++; continue; }
+                    if (!Regex.IsMatch(e.BackupName ?? "", @"^[a-f0-9]{32}(\.reg)?$") || (e.State != "moved" && e.State != "prepared")) throw new Exception("백업 정보 오류");
+                    var src = Path.Combine(dir, e.BackupName);
+                    if (e.Kind == "빈 폴더")
+                    {
+                        var dest = Canon(e.Path);
+                        if (!ShortcutDirs().Any(d => Under(dest, d))) throw new Exception("복원 경로 보호");
+                        Directory.CreateDirectory(dest);
+                    }
+                    else if (e.Kind == "폴더")
+                    {
+                        if (!NoLink(src) || !Directory.Exists(src)) throw new Exception("백업 없음/연결 경로");
+                        var dest = Canon(e.Path);
+                        bool allowed = Roots().Any(x => Under(dest, x)) ? !ProtectedPath(dest) : OutsideFolderAllowed(dest);
+                        if (!allowed || !Directory.Exists(Path.GetDirectoryName(dest)) || !NoLink(Path.GetDirectoryName(dest)) || State(dest) != "없음") throw new Exception("복원 경로 충돌/보호");
+                        Directory.Move(src, dest);
+                    }
+                    else if (e.Kind == "파일" || e.Kind == "바로가기")
+                    {
+                        if (!NoLink(src) || !File.Exists(src)) throw new Exception("백업 없음/연결 경로");
+                        var dest = Canon(e.Path);
+                        if (!FileDestAllowed(dest) || State(dest) != "없음") throw new Exception("복원 경로 충돌/보호");
+                        var parent = Path.GetDirectoryName(dest);
+                        Directory.CreateDirectory(parent);
+                        if (!NoLink(parent)) throw new Exception("복원 경로 연결 경로");
+                        File.Move(src, dest);
+                    }
+                    else if (e.Kind == "등록 정보" || e.Kind == "레지스트리" || e.Kind == "서비스")
+                    {
+                        if (!NoLink(src) || !File.Exists(src)) throw new Exception("백업 없음");
+                        RegistryHive h; RegistryView v;
+                        if (!Enum.TryParse(e.Hive, out h) || !Enum.TryParse(e.View, out v) || (h != RegistryHive.LocalMachine && h != RegistryHive.CurrentUser) || (v != RegistryView.Registry32 && v != RegistryView.Registry64)) throw new Exception("등록 경로 오류");
+                        if (e.Kind == "등록 정보")
+                        {
+                            if (!e.Path.StartsWith(Uninstall + "\\", StringComparison.OrdinalIgnoreCase) || e.Path.Substring(Uninstall.Length + 1).Contains("\\")) throw new Exception("등록 경로 오류");
+                        }
+                        else if (e.Kind == "서비스")
+                        {
+                            h = RegistryHive.LocalMachine; v = RegistryView.Registry64;
+                            if (!e.Path.StartsWith(ServicesKey + "\\", StringComparison.OrdinalIgnoreCase) || e.Path.Substring(ServicesKey.Length + 1).Contains("\\")) throw new Exception("서비스 경로 오류");
+                        }
+                        else
+                        {
+                            var parts = e.Path.Split('\\');
+                            if (parts.Length < 2 || parts.Length > 3 || !CI.Equals(parts[0], "SOFTWARE") || parts.Skip(1).Any(x => ReservedKeys.Any(r => CI.Equals(r, x)))) throw new Exception("보호 경로");
+                        }
+                        using (var b = Base(h, v)) using (var k = b.OpenSubKey(e.Path)) if (k != null) throw new Exception("기존 등록 충돌");
+                        string prefix = (h == RegistryHive.LocalMachine ? "HKEY_LOCAL_MACHINE\\" : "HKEY_CURRENT_USER\\") + e.Path;
+                        bool header = false;
+                        foreach (string line in File.ReadLines(src))
+                        {
+                            if (line.StartsWith("["))
+                            {
+                                if (!line.EndsWith("]")) throw new Exception("백업 형식 오류");
+                                var key = line.Substring(1, line.Length - 2);
+                                if (!CI.Equals(key, prefix) && !Under(key, prefix)) throw new Exception("백업 범위 오류");
+                                header = true;
+                            }
+                            else if (line.StartsWith("\"-") || line.StartsWith("[-")) throw new Exception("삭제 명령 금지");
+                        }
+                        if (!header || Reg("import " + Q(src) + " /reg:" + (v == RegistryView.Registry32 ? "32" : "64")) != 0) throw new Exception("복원 실패");
+                        if (e.Kind == "서비스") reboot = true;
+                    }
+                    else throw new Exception("종류 오류");
+                    e.State = "restored"; Manifest(dir, entries);
+                    ok++; details.Add("성공: " + e.Kind + " " + e.Path); Log("복원 성공: " + e.Path);
+                }
+                catch (Exception ex) { fail++; details.Add("실패: " + e.Kind + " " + e.Path + " / " + ex.Message); Log("복원 실패: " + e.Path + " " + ex.Message); }
+            }
+            return "복원 성공 " + ok + "개 / 실패 " + fail + "개" + (skipped > 0 ? " / 이미 복원됨 " + skipped + "개" : "") +
+                (reboot ? "\r\n서비스는 재부팅 후 다시 등록됩니다." : "") + (details.Count > 0 ? "\r\n" + string.Join("\r\n", details) : "");
+        }
+    }
+}

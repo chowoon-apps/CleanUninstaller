@@ -33,6 +33,15 @@ namespace CleanUninstaller
 
             T("자체 검사의 업데이트 정보 13항목", () => SelfTest.UpdateParseTests(_ => { }));
             T("자체 검사의 0.2.0 흔적 판별", () => SelfTest.LeftoverTests(_ => { }));
+            T("제작사·제품명·버전 정렬 판별", () =>
+            {
+                // 경로 관련 항목(RegisteredOk 등)은 Windows 폴더 구조가 필요해 빌드 서버에서만 확인합니다.
+                if (Engine.Vendor("Google LLC") != "google" || Engine.Vendor("주식회사 넥슨코리아") != "넥슨코리아") throw new Exception("제작사");
+                System.Collections.Generic.List<string> f, s; Engine.ProductKeys(new App { Name = "Google Play Games", Publisher = "Google LLC" }, out f, out s);
+                if (!f.Contains("googleplaygames") || !s.Contains("playgames")) throw new Exception("제품명");
+                if (!Engine.RefersTo(@"C:\P\Play Games\a.exe", @"C:\P\Play Games") || Engine.RefersTo(@"C:\P\Play Games Beta\a.exe", @"C:\P\Play Games")) throw new Exception("경로 경계");
+                if (VersionComparer.Instance.Compare("10.0", "9.5") <= 0) throw new Exception("버전 정렬");
+            });
 
             Updater.StrictUrl = false; // 가짜 서버가 http://127.0.0.1 이므로
             Updater.ApiBase = server + "/ok";
@@ -57,7 +66,7 @@ namespace CleanUninstaller
                 catch (IOException e) { if (!e.Message.Contains("연결하지 못했습니다")) throw; }
             });
 
-            Func<string, string, long, UpdateInfo> info = (path, sha, size) => new UpdateInfo { Version = new Version(0, 2, 1), Tag = "v0.2.1", Url = server + path, Sha256 = sha, Size = size };
+            Func<string, string, long, UpdateInfo> info = (path, sha, size) => new UpdateInfo { Version = new Version(AppInfo.Version), Tag = "v" + AppInfo.Version, Url = server + path, Sha256 = sha, Size = size };
             T("정상 다운로드·검사 통과", () =>
             {
                 int last = -1;
@@ -81,7 +90,7 @@ namespace CleanUninstaller
             });
             T("버전이 다른 프로그램 거부", () =>
             {
-                var i = info("/files/good.exe", goodSha, goodSize); i.Version = new Version(0, 2, 2); i.Tag = "v0.2.2";
+                var i = info("/files/good.exe", goodSha, goodSize); i.Version = new Version(9, 9, 9); i.Tag = "v9.9.9";
                 Expect<InvalidDataException>(() => Updater.Download(i, target, null, CancellationToken.None));
                 if (File.Exists(target)) throw new Exception("받은 파일이 남음");
             });

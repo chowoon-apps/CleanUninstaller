@@ -47,6 +47,9 @@ namespace CleanUninstaller
 
                 UpdateParseTests(ok);
                 LeftoverTests(ok);
+                ResidueNameTests(ok);
+                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") ResidueFixtureTests(ok, log);
+                else log.AppendLine("INFO 정리·복원 시험 생략 (CU_SELFTEST_FIXTURES=1 일 때만 실행)");
 
                 using (var f = new MainForm()) { var h = f.Handle; Check(f.Text == AppInfo.Title, "창 제목"); }
                 ok("메인 창 생성");
@@ -124,6 +127,188 @@ namespace CleanUninstaller
             }
             finally { try { Directory.Delete(dir, true); } catch { } }
             ok("0.2.0 흔적 판별·정리");
+        }
+
+        internal static void ResidueNameTests(Action<string> ok)
+        {
+            Check(Engine.Vendor("Google LLC") == "google", "제작사 Google LLC");
+            Check(Engine.Vendor("Microsoft Corporation") == "microsoft", "제작사 Microsoft Corporation");
+            Check(Engine.Vendor("Valve Corp.") == "valve", "제작사 Valve Corp.");
+            Check(Engine.Vendor("주식회사 넥슨코리아") == "넥슨코리아", "제작사 주식회사");
+            Check(Engine.Vendor("(주)카카오게임즈") == "카카오게임즈", "제작사 (주)");
+            List<string> f, s;
+            Engine.ProductKeys(new App { Name = "Google Play Games", Publisher = "Google LLC" }, out f, out s);
+            Check(f.Contains("googleplaygames") && s.Contains("playgames"), "Google Play Games 제품명: " + string.Join(",", f.Concat(s)));
+            Engine.ProductKeys(new App { Name = "Foo Studio 2.4.1 (x64)", Publisher = "" }, out f, out s);
+            Check(f.Contains("foostudio241x64") && f.Contains("foostudio"), "버전·비트 표기 제거: " + string.Join(",", f));
+            Engine.ProductKeys(new App { Name = "Epic Games Launcher", Publisher = "Epic Games, Inc." }, out f, out s);
+            Check(!s.Contains("launcher"), "일반 단어(launcher)는 제품명 근거에서 제외");
+            ok("제작사·제품명 판별 8항목");
+
+            Check(Engine.RefersTo("\"C:\\P\\Play Games\\svc.exe\" -run", @"C:\P\Play Games"), "경로 참조(따옴표)");
+            Check(Engine.RefersTo(@"C:\P\Play Games\svc.exe", @"C:\P\Play Games"), "경로 참조");
+            Check(Engine.RefersTo(@"\??\C:\P\Play Games\drv.sys", @"C:\P\Play Games"), "경로 참조(\\??\\)");
+            Check(!Engine.RefersTo(@"C:\P\Play Games Beta\svc.exe", @"C:\P\Play Games"), "다른 폴더(Play Games Beta)와 구분");
+            Check(!Engine.RefersTo(@"C:\P\Play GamesX\svc.exe", @"C:\P\Play Games"), "다른 폴더(Play GamesX)와 구분");
+            Check(!Engine.RegisteredOk(Environment.GetFolderPath(Environment.SpecialFolder.System)), "Windows 폴더는 등록 경로 근거 아님");
+            Check(!Engine.RegisteredOk(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)), "Program Files 자체는 등록 경로 근거 아님");
+            Check(!Engine.RegisteredOk(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles), "X")), "Common Files는 등록 경로 근거 아님");
+            ok("경로 단위 비교·등록 경로 필터 8항목");
+
+            var vc = VersionComparer.Instance;
+            Check(vc.Compare("10.0.1", "9.5") > 0 && vc.Compare("1.2.10", "1.2.9") > 0 && vc.Compare("1.0", "1.0") == 0 && vc.Compare("2.0 beta", "2.0") > 0, "버전 숫자 정렬");
+            ok("버전 숫자 정렬");
+        }
+
+        // ── 시험용 가짜 프로그램(빌드 서버 전용) ──
+        const string TVendor = "CUTestVendorZq9", TName = "CUTestVendorZq9 Residue Probe", TSvc = "CUTestSvcZq9";
+        static string Local { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
+        static string F1 { get { return Path.Combine(Local, TVendor, "Residue Probe"); } }                       // 등록 경로 + 제작사\제품 → 안전
+        static string F2 { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), TName); } } // 전체 이름 → 안전
+        static string F3 { get { return Path.Combine(Local, "Residue Probe"); } }                                // 제품명 일부만 → 확인 필요
+        static string LinkDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), TName); } }
+        static string Lnk { get { return Path.Combine(LinkDir, "Residue Probe.lnk"); } }
+        const string RegKey = @"SOFTWARE\" + TVendor + @"\Residue Probe";
+
+        static bool IsAdmin()
+        {
+            using (var id = System.Security.Principal.WindowsIdentity.GetCurrent())
+                return new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        }
+
+        static int Sc(string args)
+        {
+            using (var p = Process.Start(new ProcessStartInfo(Path.Combine(Engine.Sys, "sc.exe"), args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }))
+            { p.StandardOutput.ReadToEnd(); p.WaitForExit(); return p.ExitCode; }
+        }
+
+        static void Teardown()
+        {
+            foreach (var d in new[] { F1, F2, F3, Path.Combine(Local, TVendor), LinkDir }) try { if (Directory.Exists(d)) Directory.Delete(d, true); } catch { }
+            foreach (var h in new[] { Microsoft.Win32.RegistryHive.CurrentUser, Microsoft.Win32.RegistryHive.LocalMachine })
+                try { using (var b = Engine.Base(h, Microsoft.Win32.RegistryView.Registry64)) b.DeleteSubKeyTree(@"SOFTWARE\" + TVendor, false); } catch { }
+            try { Sc("delete " + TSvc); } catch { }
+            try { using (var b = Engine.Base(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64)) b.DeleteSubKeyTree(@"SYSTEM\CurrentControlSet\Services\" + TSvc, false); } catch { }
+        }
+
+        static void MakeShortcut(string lnk, string target)
+        {
+            var type = Type.GetTypeFromProgID("WScript.Shell");
+            object shell = Activator.CreateInstance(type);
+            object link = type.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
+            link.GetType().InvokeMember("TargetPath", BindingFlags.SetProperty, null, link, new object[] { target });
+            link.GetType().InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
+        }
+
+        static bool KeyExists(Microsoft.Win32.RegistryHive h, string path)
+        {
+            using (var b = Engine.Base(h, Microsoft.Win32.RegistryView.Registry64)) using (var k = b.OpenSubKey(path)) return k != null;
+        }
+
+        /// <summary>가짜 프로그램 흔적을 만들고 실제 검사 → 판정 → 정리(백업) → 재검사 → 복원 → 재복원 거부까지 확인합니다.</summary>
+        internal static void ResidueFixtureTests(Action<string> ok, StringBuilder log)
+        {
+            bool admin = IsAdmin();
+            log.AppendLine("INFO 관리자 권한: " + admin + (admin ? "" : " (HKLM·서비스 시험 생략)"));
+            Teardown();
+            string backupDir = null;
+            try
+            {
+                foreach (var d in new[] { F1, F2, F3, LinkDir }) Directory.CreateDirectory(d);
+                File.WriteAllText(Path.Combine(F1, "probe.exe"), "probe");
+                File.WriteAllText(Path.Combine(F1, "settings.ini"), "x=1");
+                File.WriteAllText(Path.Combine(F2, "cache.dat"), "c");
+                File.WriteAllText(Path.Combine(F3, "log.txt"), "l");
+                MakeShortcut(Lnk, Path.Combine(F1, "probe.exe"));
+                using (var b = Engine.Base(Microsoft.Win32.RegistryHive.CurrentUser, Microsoft.Win32.RegistryView.Registry64)) using (var k = b.CreateSubKey(RegKey)) k.SetValue("Probe", "1");
+                if (admin)
+                {
+                    using (var b = Engine.Base(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64)) using (var k = b.CreateSubKey(RegKey)) k.SetValue("Probe", "1");
+                    Check(Sc("create " + TSvc + " binPath= \"\\\"" + Path.Combine(F1, "probe.exe") + "\\\"\" start= demand") == 0, "시험 서비스 생성");
+                }
+                var app = new App { Name = TName, Publisher = TVendor + " LLC", Location = Engine.Canon(F1), Icon = Path.Combine(F1, "probe.exe"), Hive = Microsoft.Win32.RegistryHive.CurrentUser, View = Microsoft.Win32.RegistryView.Registry64 };
+                var apps = Engine.Desktop(CancellationToken.None);
+                var none = new Progress<string>(_ => { });
+
+                // 실행 중 프로세스가 있으면 차단
+                string ping = Path.Combine(F3, "ping.exe");
+                File.Copy(Path.Combine(Engine.Sys, "PING.EXE"), ping);
+                using (var p = Process.Start(new ProcessStartInfo(ping, "-n 60 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }))
+                {
+                    Thread.Sleep(500);
+                    string why; var v = Engine.JudgeFolder(Engine.Canon(F3), Engine.Ctx.Build(app, apps), out why);
+                    try { p.Kill(); p.WaitForExit(5000); } catch { }
+                    Check(v == Verdict.Blocked && why.Contains("실행 중"), "실행 중 폴더 차단: " + v + " " + why);
+                }
+                Thread.Sleep(300); File.Delete(ping);
+                ok("실행 중인 프로그램 폴더 차단");
+
+                // 다른 프로그램이 쓰는 폴더는 차단
+                {
+                    var other = new App { Name = "Other Probe", Location = Engine.Canon(F2), Key = "X", Hive = Microsoft.Win32.RegistryHive.CurrentUser, View = Microsoft.Win32.RegistryView.Registry64 };
+                    string why; var v = Engine.JudgeFolder(Engine.Canon(F2), Engine.Ctx.Build(app, apps.Concat(new[] { other }).ToList()), out why);
+                    Check(v == Verdict.Blocked && why.Contains("다른 프로그램"), "공유 폴더 차단: " + v + " " + why);
+                }
+                ok("다른 프로그램이 쓰는 폴더 차단");
+
+                // 등록이 남아 있으면 모두 차단
+                {
+                    var still = new App { Name = TName, Publisher = TVendor + " LLC", Location = Engine.Canon(F1), Key = "", Protected = true };
+                    var rp = Engine.Scan(still, apps, CancellationToken.None, none, false);
+                    Check(rp.Hits.Count > 0 && rp.Hits.All(h => !h.Allowed), "보호/조회 전용 항목은 모두 차단");
+                }
+                ok("조회 전용 검사는 모두 선택 불가");
+
+                var r = Engine.Scan(app, apps, CancellationToken.None, none, false);
+                foreach (var h in r.Hits) log.AppendLine("     후보: " + h.Verdict + " | " + h.Kind + " | " + h.Path + " | " + h.Why);
+                Func<string, string, Hit> find = (kind, path) => r.Hits.FirstOrDefault(h => h.Kind == kind && string.Equals(h.Path, path, StringComparison.OrdinalIgnoreCase));
+                Action<string, string, Verdict> expect = (kind, path, v) => { var h = find(kind, path); Check(h != null && h.Verdict == v, kind + " " + path + " → " + (h == null ? "없음" : h.Verdict.ToString()) + " (기대 " + v + ")"); };
+                expect("폴더", Engine.Canon(F1), Verdict.Safe);
+                expect("폴더", Engine.Canon(F2), Verdict.Safe);
+                expect("폴더", Engine.Canon(F3), Verdict.Confirm);
+                expect("바로가기", Lnk, Verdict.Safe);
+                expect("레지스트리", RegKey, Verdict.Safe);
+                var probe = find("파일", Path.Combine(F1, "probe.exe"));
+                Check(probe == null || (!probe.Allowed && probe.Why.Contains("상위 폴더")), "폴더 안 파일은 따로 선택 안 됨");
+                if (admin)
+                {
+                    Check(r.Hits.Count(h => h.Kind == "레지스트리" && h.Path == RegKey && h.Verdict == Verdict.Safe) == 2, "HKCU·HKLM 키 모두 안전");
+                    expect("서비스", @"SYSTEM\CurrentControlSet\Services\" + TSvc, Verdict.Confirm);
+                }
+                Check(!r.Hits.Any(h => h.Allowed && h.Path.IndexOf(TVendor, StringComparison.OrdinalIgnoreCase) < 0 && h.Path.IndexOf("Residue Probe", StringComparison.OrdinalIgnoreCase) < 0 && h.Path.IndexOf(TSvc, StringComparison.OrdinalIgnoreCase) < 0), "시험 흔적이 아닌 항목이 정리 가능으로 나옴");
+                ok("검사 판정 (안전·확인 필요·차단, 서비스·HKLM " + (admin ? "포함" : "생략") + ")");
+
+                var chosen = r.Hits.Where(h => h.Allowed).ToList();
+                string result = Engine.Cleanup(chosen, Engine.Desktop(CancellationToken.None), none);
+                log.AppendLine("     " + result.Replace("\r\n", "\r\n     "));
+                var m = System.Text.RegularExpressions.Regex.Match(result, @"백업: (.+)");
+                backupDir = m.Success ? m.Groups[1].Value.Trim() : null;
+                Check(result.StartsWith("정리 성공 " + chosen.Count + "개 / 실패 0개"), "정리 결과");
+                Check(!Directory.Exists(F1) && !Directory.Exists(F2) && !Directory.Exists(F3) && !File.Exists(Lnk) && !Directory.Exists(LinkDir), "정리 후 파일·폴더·바로가기 없음");
+                Check(!KeyExists(Microsoft.Win32.RegistryHive.CurrentUser, RegKey) && (!admin || !KeyExists(Microsoft.Win32.RegistryHive.LocalMachine, RegKey)), "정리 후 레지스트리 없음");
+                if (admin) Check(!KeyExists(Microsoft.Win32.RegistryHive.LocalMachine, @"SYSTEM\CurrentControlSet\Services\" + TSvc) || result.Contains("삭제 예약"), "정리 후 서비스 없음");
+                ok("정리(백업 격리) " + chosen.Count + "개");
+
+                var again = Engine.Scan(app, Engine.Desktop(CancellationToken.None), CancellationToken.None, none, false);
+                Check(again.Hits.Count(h => h.Allowed) == 0, "재검사 후 정리 가능 후보 남음: " + string.Join(", ", again.Hits.Where(h => h.Allowed).Select(h => h.Path)));
+                ok("정리 후 재검사");
+
+                string manifest = Path.Combine(backupDir, "manifest.json");
+                string restored = Engine.Restore(manifest, none);
+                log.AppendLine("     " + restored.Replace("\r\n", "\r\n     "));
+                Check(restored.StartsWith("복원 성공 ") && restored.Contains("/ 실패 0개"), "복원 결과");
+                Check(File.Exists(Path.Combine(F1, "settings.ini")) && File.Exists(Path.Combine(F2, "cache.dat")) && File.Exists(Path.Combine(F3, "log.txt")) && File.Exists(Lnk), "복원 후 파일·바로가기");
+                Check(KeyExists(Microsoft.Win32.RegistryHive.CurrentUser, RegKey) && (!admin || KeyExists(Microsoft.Win32.RegistryHive.LocalMachine, RegKey)), "복원 후 레지스트리");
+                if (admin) Check(KeyExists(Microsoft.Win32.RegistryHive.LocalMachine, @"SYSTEM\CurrentControlSet\Services\" + TSvc), "복원 후 서비스 등록 정보");
+                var second = Engine.Restore(manifest, none);
+                Check(second.StartsWith("복원 성공 0개 / 실패 0개 / 이미 복원됨"), "두 번째 복원은 건너뜀: " + second);
+                ok("백업 복원 및 중복 복원 방지");
+            }
+            finally
+            {
+                Teardown();
+                try { if (backupDir != null && Engine.Under(Engine.Canon(backupDir), Engine.Canon(Engine.BackupRoot))) Directory.Delete(backupDir, true); } catch { }
+            }
         }
 
         static string Hash(string file)

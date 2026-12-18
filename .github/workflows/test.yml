@@ -1,0 +1,29 @@
+# main에 코드가 올라올 때마다 GitHub의 Windows 서버에서 빌드와 시험만 합니다. 릴리스는 만들지 않습니다.
+name: test
+
+on:
+  push:
+    branches: ['main']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 빌드 (.NET Framework 4.8, x64)
+        run: dotnet build -c Release -nologo
+
+      - name: Windows 시험 (자체 검사·정리/복원·업데이트 교체/되돌리기)
+        shell: pwsh
+        run: ./ci/windows-test.ps1
+
+      - name: 실행 파일 보관
+        uses: actions/upload-artifact@v4
+        with:
+          name: CleanUninstaller-test-exe
+          path: bin/Release/net48/CleanUninstaller.exe

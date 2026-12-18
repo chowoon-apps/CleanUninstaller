@@ -178,11 +178,15 @@ namespace CleanUninstaller
 
         static DateTime SafeTime(FileSystemInfo i) { try { return i.LastWriteTime; } catch { return DateTime.MinValue; } }
 
+        internal static long DiagStoredTicks, DiagLenTicks, DiagCalls;
         static void AddFile(FileInfo f, FolderStat top, FolderStat sub, FolderReport rep, Action<string, string> error)
         {
             long len, stored;
+            long t0 = Stopwatch.GetTimestamp();
             try { len = f.Length; } catch (Exception ex) { error(f.FullName, ex.Message); return; }
+            long t1 = Stopwatch.GetTimestamp();
             stored = StoredBytes(f.FullName);
+            DiagLenTicks += t1 - t0; DiagStoredTicks += Stopwatch.GetTimestamp() - t1; DiagCalls++;
             foreach (var s in new[] { top, sub })
             {
                 if (s == null) continue;

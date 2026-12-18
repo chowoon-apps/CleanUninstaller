@@ -5,3 +5,5 @@
 *.csproj text eol=crlf
 *.md text eol=lf
 *.yml text eol=lf
+*.ico binary
+*.png binary

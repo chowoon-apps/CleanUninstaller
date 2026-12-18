@@ -26,6 +26,7 @@ namespace CleanUninstaller
         {
             app = a; report = r; this.after = after;
             hits = r.Hits.OrderBy(x => x.Verdict).ThenBy(x => x.Kind).ThenBy(x => x.Path, StringComparer.OrdinalIgnoreCase).ToList();
+            try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             Text = "잔여물 검사 결과"; Size = new Size(1000, 580); MinimumSize = new Size(640, 400); StartPosition = FormStartPosition.CenterParent;
             head = new Label { Dock = DockStyle.Top, Height = 78, Padding = new Padding(10) };
             list.Dock = DockStyle.Fill; list.View = View.Details; list.CheckBoxes = true; list.FullRowSelect = true; list.ShowItemToolTips = true;

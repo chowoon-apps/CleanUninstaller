@@ -48,6 +48,7 @@ namespace CleanUninstaller
                 UpdateParseTests(ok);
                 LeftoverTests(ok);
                 ResidueNameTests(ok);
+                FolderAnalysisTests(ok, log);
                 if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); }
                 else log.AppendLine("INFO 정리·복원 시험 생략 (CU_SELFTEST_FIXTURES=1 일 때만 실행)");
 
@@ -384,6 +385,73 @@ namespace CleanUninstaller
             foreach (var b in bad) log.AppendLine("     오탐: " + b);
             Check(bad.Count == 0, "오탐 " + bad.Count + "건");
             ok("오탐 조사: 설치된 프로그램 " + scanned + "개를 제거된 것으로 가정 → 안전 " + safe + " · 확인 필요 " + confirm + "개, 수동 모드 확인 필요 " + manualConfirm + "개(안전 0), 설치된 상태 수동 검사 차단 " + twinBlocked + "개, Windows·다른 프로그램 폴더 0건, " + (int)sw.Elapsed.TotalSeconds + "초");
+        }
+
+        /// <summary>F10 폴더 분석: 알려진 가짜 폴더 구조로 합계·2단계·큰 파일·캐시 후보·연결 경로·보고서를 확인하고, 아무것도 지우지 않는지 봅니다.</summary>
+        internal static void FolderAnalysisTests(Action<string> ok, StringBuilder log)
+        {
+            string root = Path.Combine(Path.GetTempPath(), "cu-fa-" + Guid.NewGuid().ToString("N"));
+            string alpha = Path.Combine(root, "Alpha"), link = Path.Combine(root, "LinkToAlpha"), reports = Path.Combine(root + "-reports");
+            Action<string, long> make = (f, n) => { Directory.CreateDirectory(Path.GetDirectoryName(f)); using (var fs = new FileStream(f, FileMode.CreateNew)) fs.SetLength(n); };
+            try
+            {
+                make(Path.Combine(alpha, "a1.bin"), 1000000);
+                make(Path.Combine(alpha, "Sub1", "b.bin"), 2000000);
+                make(Path.Combine(alpha, "Sub1", "Deep", "d.bin"), 500000);
+                make(Path.Combine(alpha, "cache", "c.tmp"), 300000);
+                make(Path.Combine(root, "Beta", "big.bin"), 60L * 1024 * 1024);
+                make(Path.Combine(root, "top.txt"), 10);
+                bool junction = false;
+                using (var p = Process.Start(new ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + alpha + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }))
+                { p.StandardOutput.ReadToEnd(); p.WaitForExit(); junction = p.ExitCode == 0 && Directory.Exists(link); }
+                var before = Directory.GetFiles(root, "*", SearchOption.TopDirectoryOnly).Length + Directory.GetFiles(alpha, "*", SearchOption.AllDirectories).Length;
+
+                var r = FolderAnalysis.Analyze(CancellationToken.None, new Progress<string>(_ => { }), new List<string> { root });
+                var rr = r.Roots.Single();
+                long expect = 1000000 + 2000000 + 500000 + 300000 + 60L * 1024 * 1024 + 10;
+                Check(rr.Total.Bytes == expect && rr.Total.Files == 6, "합계 " + rr.Total.Bytes + " / 파일 " + rr.Total.Files);
+                var a = rr.Items.Single(x => x.Path.EndsWith("\\Alpha"));
+                Check(a.Bytes == 3800000 && a.Files == 4 && a.Dirs == 3, "Alpha 집계 " + a.Bytes + "/" + a.Files + "/" + a.Dirs);
+                var sub1 = a.Subs.Single(x => x.Path.EndsWith("\\Sub1"));
+                Check(sub1.Bytes == 2500000 && sub1.Files == 2 && sub1.Dirs == 1, "2단계 Sub1 집계(깊은 폴더 포함) " + sub1.Bytes);
+                Check(rr.Items.Single(x => x.Path.EndsWith("top.txt")).IsFile, "최상위 파일");
+                Check(r.Large.Count == 1 && r.Large[0].Path.EndsWith("big.bin"), "큰 파일 목록");
+                Check(r.Cache.Count == 1 && r.Cache[0].Path.EndsWith("\\cache"), "캐시 후보");
+                Check(r.Errors == 0, "오류 " + r.Errors);
+                if (junction) Check(r.Skipped >= 1 && rr.Items.Single(x => x.Path.EndsWith("LinkToAlpha")).Skipped, "연결 경로 건너뜀(중복 집계 없음)");
+                else log.AppendLine("INFO 정션 생성 실패 — 연결 경로 시험 생략");
+                ok("폴더 분석 집계 (합계·2단계·큰 파일·캐시 후보·연결 경로" + (junction ? "" : " 생략") + ")");
+
+                string p1 = FolderAnalysis.SaveReport(r, new List<App> { new App { Name = "테스트 앱", Version = "1.0", Publisher = "Test" } }, reports);
+                string p2 = FolderAnalysis.SaveReport(r, null, reports);
+                string text = File.ReadAllText(p1);
+                Check(p1 != p2 && p2.EndsWith(" (2).txt") && File.Exists(p1) && File.Exists(p2), "보고서 이름 겹침 방지");
+                Check(text.Contains("조회 전용") && text.Contains("big.bin") && text.Contains("캐시·임시·로그 후보") && text.Contains("테스트 앱") && text.TrimEnd().EndsWith("보고서 끝"), "보고서 내용");
+                ok("TXT 보고서 저장 (내용·이름 겹침 방지)");
+
+                var cts = new CancellationTokenSource(); cts.Cancel();
+                Check(FolderAnalysis.Analyze(cts.Token, new Progress<string>(_ => { }), new List<string> { root }).Cancelled, "취소");
+                var after = Directory.GetFiles(root, "*", SearchOption.TopDirectoryOnly).Length + Directory.GetFiles(alpha, "*", SearchOption.AllDirectories).Length;
+                Check(before == after && File.Exists(Path.Combine(root, "Beta", "big.bin")), "분석 후 파일 변화 없음");
+                ok("분석 취소, 분석 전후 파일 변화 없음");
+
+                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1")
+                {
+                    var limit = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+                    var full = FolderAnalysis.Analyze(limit.Token, new Progress<string>(_ => { }));
+                    log.AppendLine("INFO 실제 6곳 분석: " + (full.Cancelled ? "4분 한도로 중단, " : "") + (int)(full.End - full.Start).TotalSeconds + "초, 실제 " + FolderAnalysis.Size(full.TotalBytes) + ", 저장(추정) " + FolderAnalysis.Size(full.TotalStored) +
+                        ", 파일 " + full.Roots.Sum(x => x.Total.Files).ToString("N0") + "개, 큰 파일 " + full.Large.Count + ", 캐시 후보 " + full.Cache.Count + ", 오류 " + full.Errors + ", 연결 경로 " + full.Skipped);
+                    foreach (var x in full.Roots) log.AppendLine("     " + x.Path + " | " + FolderAnalysis.Size(x.Total.Bytes) + " | 파일 " + x.Total.Files.ToString("N0") + " | 오류 " + x.Errors + (x.Unavailable ? " | " + x.Note : ""));
+                    Check(!full.Cancelled, "실제 6곳 분석이 4분 안에 끝나지 않음");
+                    ok("실제 6곳 분석 완료");
+                }
+            }
+            finally
+            {
+                try { if (Directory.Exists(link)) Directory.Delete(link, false); } catch { }
+                try { Directory.Delete(root, true); } catch { }
+                try { Directory.Delete(reports, true); } catch { }
+            }
         }
 
         static string Hash(string file)

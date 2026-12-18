@@ -6,6 +6,7 @@ Windows 11 x64용 한글 프로그램 제거 도구입니다. Geek Uninstaller�
 - 관리자 권한으로 실행됩니다(UAC 확인 창이 뜹니다).
 - 설정·로그·백업: `%LOCALAPPDATA%\CleanUninstaller`
 - 업데이트: **[도움말 → 업데이트 확인]** (누를 때만 확인, 백그라운드 실행 없음)
+- [폴더 분석] 탭: 폴더별 용량·큰 파일·캐시 후보 조회와 TXT 보고서(조회 전용)
 - 필요 환경: Windows 11 x64, .NET Framework 4.8 (Windows 11 기본 포함)
 
 ## 내려받기
@@ -17,13 +18,16 @@ Windows 11 x64용 한글 프로그램 제거 도구입니다. Geek Uninstaller�
 | `Main.cs` | 프로그램 본체(목록, 제거, 메인 화면) |
 | `Residue.cs` | 잔여물 검사·판정(안전/확인 필요/정리 불가)·정리·복원, 제거 프로그램 대기 |
 | `ResultForm.cs` | 잔여물 검사 결과 창 |
+| `FolderAnalysis.cs` | 폴더 분석(조회 전용): 용량·큰 파일·캐시 후보·TXT 보고서 |
+| `FolderTab.cs` | [폴더 분석] 탭 화면, 바탕 화면 바로가기 |
+| `assets/` | 프로그램 아이콘 |
 | `Updater.cs` | 버전 정보, GitHub 업데이트, 0.2.0 실행 파일 흔적 정리 |
 | `SelfTest.cs` | GitHub 빌드 서버에서 릴리스 전에 실행하는 자체 검사 |
 | `tests/` | 개발 환경용 업데이트 모듈 시험(가짜 GitHub 서버) |
 | `ci/windows-test.ps1` | GitHub Windows 서버 시험(가짜 흔적으로 정리·복원, 업데이트 교체) |
 | `release-notes/` | 릴리스 설명(버전별) |
 | `docs/` | 인수인계 문서, 개선 목록 |
-| `legacy/` | 0.2.0 Go 런처 원본, 0.1.4 배포본(0.1.x 백업 복원용) |
+| `legacy/` | 0.2.0 Go 런처 원본, 0.1.4 배포본(0.1.x 백업 복원용), FolderAudit 1.0 원본(개발 종료) |
 
 ## 빌드
 ```

@@ -9,7 +9,7 @@ mkdir -p tests/out
 VER=$(sed -n 's:.*<AssemblyVersion>\(.*\)</AssemblyVersion>.*:\1:p' CleanUninstaller.csproj)
 echo "[assembly: System.Reflection.AssemblyVersion(\"$VER\")]" > tests/out/AssemblyInfo.cs
 mcs -nologo -langversion:7 -sdk:4.8 -r:System.Windows.Forms.dll -r:System.Drawing.dll -r:System.Web.Extensions.dll -r:System.ServiceProcess.dll \
-    -main:CleanUninstaller.LocalTests -out:tests/out/CleanUninstaller.exe tests/out/AssemblyInfo.cs Main.cs Residue.cs ResultForm.cs Updater.cs SelfTest.cs tests/LocalTests.cs
+    -main:CleanUninstaller.LocalTests -out:tests/out/CleanUninstaller.exe tests/out/AssemblyInfo.cs Main.cs Residue.cs FolderAnalysis.cs FolderTab.cs ResultForm.cs Updater.cs SelfTest.cs tests/LocalTests.cs
 python3 -I tests/fake_github.py 8765 "$EXE" &
 PID=$!
 trap 'kill $PID 2>/dev/null' EXIT

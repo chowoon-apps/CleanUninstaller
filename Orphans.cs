@@ -25,7 +25,7 @@ namespace CleanUninstaller
             "referenceassemblies","msbuild","modifiablewindowsapps","usoshared","usoprivate","ssh","softwaredistribution","cleanuninstaller",
             "applicationdata","desktop","documents","startmenu","templates","favorites","history","cookies","programs","history","identities",
             "windowsapps","dotnet","iconcache","fontcache","assembly","installer","winsxs","system32","servicing","wer","diagnostics","oem",
-            "dell","hp","lenovo","asus","acer","msi","samsung","lg","dolby","synaptics","elan","waves","conexant","killer","rivet"
+            "hyperv","onlineservices","windowsnt","commonfilesx86","dell","hp","lenovo","asus","acer","msi","samsung","lg","dolby","synaptics","elan","waves","conexant","killer","rivet"
         });
         static readonly string[] SystemPrefixes = { "microsoft", "windows", "nvidia", "intel", "amd", "realtek", "regid", "dotnet", "msedge", "edge" };
 
@@ -41,6 +41,47 @@ namespace CleanUninstaller
             public List<string> Keys = new List<string>();            // 설치된 프로그램 이름 근거(전체·짧은·버전 뺀 이름)
             public HashSet<string> Vendors = new HashSet<string>();     // 설치된 프로그램의 제작사(법인 표기 뺀 이름)
             public List<string> Paths = new List<string>();            // 설치 위치·등록 실행 파일 폴더
+            public List<KeyValuePair<string, string>> Refs = new List<KeyValuePair<string, string>>(); // (참조 값, 출처) 서비스·자동 실행·예약 작업·PATH
+        }
+
+        /// <summary>등록 없이 설치된 프로그램도 Windows 서비스·자동 실행·예약 작업·PATH에는 흔적이 있습니다. 이런 참조가 있는 폴더는 사용 중으로 봅니다.</summary>
+        static void CollectRefs(Owners o)
+        {
+            Action<string, string> add = (v, src) => { if (!string.IsNullOrEmpty(v)) o.Refs.Add(new KeyValuePair<string, string>(Environment.ExpandEnvironmentVariables(v), src)); };
+            try
+            {
+                using (var b = Engine.Base(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64))
+                using (var k = b.OpenSubKey(@"SYSTEM\CurrentControlSet\Services"))
+                    if (k != null)
+                        foreach (var n in k.GetSubKeyNames())
+                            using (var sk = k.OpenSubKey(n))
+                                if (sk != null) { add(Convert.ToString(sk.GetValue("ImagePath")), "Windows 서비스 " + n); using (var p = sk.OpenSubKey("Parameters")) if (p != null) add(Convert.ToString(p.GetValue("ServiceDll")), "Windows 서비스 " + n); }
+            }
+            catch { }
+            foreach (var h in new[] { Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryHive.CurrentUser })
+                foreach (var v in new[] { Microsoft.Win32.RegistryView.Registry64, Microsoft.Win32.RegistryView.Registry32 })
+                    foreach (var key in new[] { @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", @"SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce" })
+                        try
+                        {
+                            using (var b = Engine.Base(h, v)) using (var k = b.OpenSubKey(key))
+                                if (k != null) foreach (var n in k.GetValueNames()) add(Convert.ToString(k.GetValue(n)), "자동 실행 " + n);
+                        }
+                        catch { }
+            try
+            {
+                string tasks = Path.Combine(Engine.Sys, "Tasks");
+                foreach (var f in Directory.EnumerateFiles(tasks, "*", SearchOption.AllDirectories))
+                    try
+                    {
+                        if (new FileInfo(f).Length > 1024 * 1024) continue;
+                        foreach (Match m in Regex.Matches(File.ReadAllText(f), @"<(Command|WorkingDirectory)>([^<]+)</")) add(m.Groups[2].Value, "예약 작업 " + Path.GetFileName(f));
+                    }
+                    catch { }
+            }
+            catch { }
+            foreach (var target in new[] { EnvironmentVariableTarget.Machine, EnvironmentVariableTarget.User })
+                try { foreach (var p in (Environment.GetEnvironmentVariable("PATH", target) ?? "").Split(';')) if (p.Trim().Length > 3) add(p.Trim().TrimEnd('\\') + "\\", "PATH 환경 변수"); }
+                catch { }
         }
 
         static Owners Build(List<App> apps)
@@ -56,6 +97,7 @@ namespace CleanUninstaller
                 foreach (var p in new[] { a.Location, Dir(Engine.Exe(a.Icon)), Dir(Engine.Exe(a.Command)) })
                     if (p.Length > 3 && !Engine.Overlap(p, win)) o.Paths.Add(p);
             }
+            CollectRefs(o);
             return o;
         }
 
@@ -66,7 +108,9 @@ namespace CleanUninstaller
         {
             if (o.Paths.Any(p => Engine.Overlap(path, p))) return "설치된 프로그램 위치와 겹침";
             var k = o.Keys.FirstOrDefault(x => x == n || (x.Length >= 4 && n.Contains(x)) || (n.Length >= 4 && x.Contains(n)));
-            return k != null ? "설치된 프로그램 이름과 연결(" + k + ")" : null;
+            if (k != null) return "설치된 프로그램 이름과 연결(" + k + ")";
+            var v = o.Vendors.FirstOrDefault(x => x.Length >= 4 && n.StartsWith(x));
+            return v != null ? "설치된 프로그램 제작사 이름으로 시작(" + v + ")" : null;
         }
 
         public static List<Item> Find(FolderReport rep, List<App> apps, CancellationToken t)
@@ -83,6 +127,8 @@ namespace CleanUninstaller
                 string name = Path.GetFileName(stat.Path), n = Engine.Norm(name);
                 if (n.Length < 5 || IsSystem(name)) return;
                 if (OwnedBy(stat.Path, n, o) != null) return;
+                var used = o.Refs.FirstOrDefault(r => Engine.RefersTo(r.Key, stat.Path));
+                if (used.Key != null) { result.Add(new Item { Stat = stat, Vendor = vendor, Verdict = Verdict.Blocked, Why = "사용 중: " + used.Value + "이(가) 이 폴더를 가리킴" }); return; }
                 var app = new App { Name = name, Publisher = vendor, Location = Engine.Canon(stat.Path), Manual = true };
                 var c = Engine.Ctx.Build(app, apps, running, deps); deps = c.Dependents;
                 string why; var v = Engine.Judge(new Hit { Kind = "폴더", Path = app.Location, Owner = app }, c, out why);

@@ -479,10 +479,17 @@ namespace CleanUninstaller
         {
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string oldDir = Path.Combine(local, "CUOrphanZq9 Old Tool"), freshDir = Path.Combine(local, "CUOrphanZq9 Fresh Tool");
+            Action pathCleanup = null;
             try
             {
                 Directory.CreateDirectory(oldDir); File.WriteAllText(Path.Combine(oldDir, "data.bin"), "x");
                 Directory.CreateDirectory(freshDir); File.WriteAllText(Path.Combine(freshDir, "data.bin"), "x");
+                string pathDir = Path.Combine(local, "CUOrphanZq9 Path Tool");
+                Directory.CreateDirectory(Path.Combine(pathDir, "bin"));
+                Directory.SetLastWriteTime(pathDir, DateTime.Now.AddDays(-40));
+                string oldUserPath = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User) ?? "";
+                Environment.SetEnvironmentVariable("PATH", oldUserPath + ";" + Path.Combine(pathDir, "bin"), EnvironmentVariableTarget.User);
+                pathCleanup = () => { Environment.SetEnvironmentVariable("PATH", oldUserPath, EnvironmentVariableTarget.User); try { Directory.Delete(pathDir, true); } catch { } };
                 Directory.SetLastWriteTime(oldDir, DateTime.Now.AddDays(-40));
                 var rep = FolderAnalysis.Analyze(CancellationToken.None, new Progress<string>(_ => { }), FolderAnalysis.DefaultRoots(), true);
                 var sw = Stopwatch.StartNew();
@@ -493,6 +500,8 @@ namespace CleanUninstaller
                 Check(o1 != null && o1.Verdict == Verdict.Confirm, "오래된 가짜 흔적은 확인 필요: " + (o1 == null ? "없음" : o1.Verdict + " " + o1.Why));
                 Check(o2 != null && o2.Verdict == Verdict.Blocked && o2.Why.Contains("최근"), "최근 폴더는 정리 불가: " + (o2 == null ? "없음" : o2.Verdict + " " + o2.Why));
                 Check(list.All(x => x.Verdict != Verdict.Safe), "주인 없는 흔적에 안전 판정");
+                var o3 = find(Path.Combine(local, "CUOrphanZq9 Path Tool"));
+                Check(o3 != null && o3.Verdict == Verdict.Blocked && o3.Why.Contains("PATH"), "PATH에 등록된 폴더는 정리 불가: " + (o3 == null ? "없음" : o3.Verdict + " " + o3.Why));
 
                 string win = Engine.Canon(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
                 var bad = new List<string>();
@@ -503,12 +512,14 @@ namespace CleanUninstaller
                     if (owner != null) bad.Add(p + " ← 설치된 " + owner.Name + " 위치와 겹침");
                     if (Engine.Overlap(p, win)) bad.Add(p + " ← Windows 폴더");
                     string n = Engine.Norm(Path.GetFileName(p));
-                    if (n.StartsWith("microsoft") || n.StartsWith("windows")) bad.Add(p + " ← Microsoft/Windows 이름");
+                    if (n.StartsWith("microsoft") || n.StartsWith("windows") || n == "hyperv") bad.Add(p + " ← Windows 구성요소 이름");
                     if (x.Verdict != Verdict.Blocked) log.AppendLine("     흔적 후보: " + x.Verdict + " | " + p + " | " + FolderAnalysis.Size(x.Stat.Bytes) + " | " + x.Why);
                 }
                 foreach (var b in bad) log.AppendLine("     오탐: " + b);
                 log.AppendLine("INFO 정리 불가로 표시된 흔적 " + list.Count(x => x.Verdict == Verdict.Blocked) + "개(예: " + string.Join(" / ", list.Where(x => x.Verdict == Verdict.Blocked).Take(5).Select(x => Path.GetFileName(x.Stat.Path) + ": " + x.Why)) + ")");
                 foreach (var x in list.Where(x => x.Verdict == Verdict.Blocked)) log.AppendLine("     정리 불가 흔적: " + x.Stat.Path + " | " + x.Why);
+                // 빌드 서버는 만든 지 얼마 안 되어 "최근 7일" 규칙에 대부분 걸립니다. 오래된 PC라면 확인 필요로 나올 후보를 따로 기록합니다.
+                foreach (var x in list.Where(x => x.Why.StartsWith("최근 "))) log.AppendLine("     오래된 PC라면 확인 필요: " + x.Stat.Path);
                 Check(bad.Count == 0, "주인 없는 흔적 오탐 " + bad.Count + "건");
                 ok("주인 없는 흔적: 빌드 서버 실제 폴더에서 후보 " + list.Count(x => x.Verdict != Verdict.Blocked) + "개(가짜 흔적 포함), 정리 불가 " + list.Count(x => x.Verdict == Verdict.Blocked) + "개, 설치 프로그램·Windows 겹침 0건, 판별 " + sw.ElapsedMilliseconds + "ms");
 
@@ -524,6 +535,7 @@ namespace CleanUninstaller
             {
                 try { Directory.Delete(oldDir, true); } catch { }
                 try { Directory.Delete(freshDir, true); } catch { }
+                if (pathCleanup != null) pathCleanup();
             }
         }
 

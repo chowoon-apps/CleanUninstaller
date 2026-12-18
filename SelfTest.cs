@@ -508,6 +508,7 @@ namespace CleanUninstaller
                 }
                 foreach (var b in bad) log.AppendLine("     오탐: " + b);
                 log.AppendLine("INFO 정리 불가로 표시된 흔적 " + list.Count(x => x.Verdict == Verdict.Blocked) + "개(예: " + string.Join(" / ", list.Where(x => x.Verdict == Verdict.Blocked).Take(5).Select(x => Path.GetFileName(x.Stat.Path) + ": " + x.Why)) + ")");
+                foreach (var x in list.Where(x => x.Verdict == Verdict.Blocked)) log.AppendLine("     정리 불가 흔적: " + x.Stat.Path + " | " + x.Why);
                 Check(bad.Count == 0, "주인 없는 흔적 오탐 " + bad.Count + "건");
                 ok("주인 없는 흔적: 빌드 서버 실제 폴더에서 후보 " + list.Count(x => x.Verdict != Verdict.Blocked) + "개(가짜 흔적 포함), 정리 불가 " + list.Count(x => x.Verdict == Verdict.Blocked) + "개, 설치 프로그램·Windows 겹침 0건, 판별 " + sw.ElapsedMilliseconds + "ms");
 

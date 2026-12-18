@@ -1,0 +1,7 @@
+*.exe binary
+*.dll binary
+*.zip binary
+*.cs text eol=crlf
+*.csproj text eol=crlf
+*.md text eol=lf
+*.yml text eol=lf

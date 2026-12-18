@@ -1,0 +1,8 @@
+﻿CleanUninstaller 0.2.0 검증결과
+- Go 부트스트랩 Windows x64 GUI 교차 빌드: 성공
+- PE x64 및 GUI subsystem: 확인
+- EXE 내장 C# 소스 바이트 일치: 확인
+- C# 괄호 균형 검사: 통과 (컴파일/문법 전체 검증 아님)
+- C# 실제 컴파일: 미실행 (Linux 환경에 C# 컴파일러 및 다운로드 불가)
+- Windows 실행/제거/복원/성능: 미검증
+- SHA-256 (부트스트랩): c1bce7e226b5f0b29d3d91d09d70d6a0cb15964fe55d51693fab9439bcc23bda

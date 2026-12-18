@@ -51,7 +51,7 @@ namespace CleanUninstaller
             var f = new List<string>(); var sh = new List<string>();
             Action<List<string>, string> add = (list, s) => { var n = Norm(s); if (n.Length >= 5 && !Generic.Contains(n) && !f.Contains(n) && !sh.Contains(n)) list.Add(n); };
             string name = a.Name ?? "";
-            string bare = Regex.Replace(name, @"\s*\((x64|x86|64-bit|32-bit|64 bit|32 bit|beta|preview)\)|\s+(x64|x86)\b|\s+v?\d+(\.\d+)+.*$", "", RegexOptions.IgnoreCase).Trim();
+            string bare = BareName(name);
             add(f, name); add(f, bare);
             string v = Vendor(a.Publisher);
             if (v.Length >= 3)
@@ -61,6 +61,15 @@ namespace CleanUninstaller
                     if (n.StartsWith(v) && n.Length - v.Length >= 5) add(sh, n.Substring(v.Length));
                 }
             full = f; shortKeys = sh;
+        }
+
+        /// <summary>버전·비트·언어 표기를 뺀 이름. "Mozilla Firefox (x64 en-US)" → "Mozilla Firefox", "Foo 2.4.1 (x64)" → "Foo"</summary>
+        public static string BareName(string name)
+        {
+            string s = (name ?? "").Trim(), prev;
+            do { prev = s; s = Regex.Replace(s, @"\s*\([^()]*\)\s*$", "").Trim(); } while (s != prev);
+            s = Regex.Replace(s, @"\s+(x64|x86|64-bit|32-bit)\b|\s+v?\d+(\.\d+)+.*$", "", RegexOptions.IgnoreCase).Trim();
+            return s;
         }
 
         /// <summary>문자열 안에 폴더 경로가 "경로 단위로" 들어 있는지. "...\Play Games"는 "...\Play Games Beta"와 일치하지 않습니다.</summary>
@@ -88,6 +97,12 @@ namespace CleanUninstaller
         {
             return new[] { Environment.SpecialFolder.CommonPrograms, Environment.SpecialFolder.Programs, Environment.SpecialFolder.CommonDesktopDirectory, Environment.SpecialFolder.DesktopDirectory }
                 .Select(x => Canon(Environment.GetFolderPath(x))).Where(x => x.Length > 3).Distinct(CI).ToList();
+        }
+
+        /// <summary>사용자 데이터 폴더(AppData Local·LocalLow·Roaming). 설치 위치가 아니면 설정·저장 파일일 수 있어 직접 선택하게 합니다.</summary>
+        public static List<string> UserDataRoots()
+        {
+            return new[] { Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), LocalLow, Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) }.Select(Canon).Where(x => x.Length > 3).ToList();
         }
 
         static bool SameVolume(string a, string b) { return CI.Equals(Path.GetPathRoot(a), Path.GetPathRoot(b)); }
@@ -133,6 +148,7 @@ namespace CleanUninstaller
         {
             public App A; public bool Present; public List<App> Others; public List<string> Registered, Full, Short, Running;
             public string VendorKey;
+            public List<string> Exact; // 짧은 이름 포함 전체·버전 뺀 이름(등록 경로 폴더 이름 비교에만 사용)
             public HashSet<string> Dependents = new HashSet<string>(CI); // 다른 서비스가 의존하는 서비스 이름
 
             public static Ctx Build(App a, List<App> apps, bool running = true)
@@ -142,6 +158,7 @@ namespace CleanUninstaller
                 c.Registered = new[] { a.Location, Dir(Exe(a.Icon)), Dir(Exe(a.Command)) }.Where(RegisteredOk).Distinct(CI).ToList();
                 List<string> f, s; ProductKeys(a, out f, out s); c.Full = f; c.Short = s;
                 c.VendorKey = Vendor(a.Publisher);
+                c.Exact = new[] { Norm(a.Name), Norm(BareName(a.Name)) }.Where(x => x.Length >= 2 && !Generic.Contains(x)).Distinct().ToList();
                 c.Running = running ? RunningImages() : new List<string>();
                 try
                 {
@@ -220,7 +237,8 @@ namespace CleanUninstaller
             var run = c.RunningUnder(p, false); if (run != null) return Block(out why, "실행 중인 프로세스: " + Path.GetFileName(run));
 
             string name = Norm(Path.GetFileName(p)), parent = Norm(Path.GetFileName(Path.GetDirectoryName(p)));
-            bool full = c.Full.Contains(name), sh = c.Short.Contains(name);
+            bool full = c.Full.Contains(name) || (registered && c.Exact.Contains(name)), sh = c.Short.Contains(name);
+            bool userData = !registered && UserDataRoots().Any(r => Under(p, r));
             bool vendorChild = c.VendorKey.Length >= 3 && parent == c.VendorKey && (full || sh);
             var ev = new List<string>();
             if (registered) ev.Add("제거 전 등록 경로");
@@ -228,8 +246,8 @@ namespace CleanUninstaller
             else if (full) ev.Add("제품명 일치");
             else if (sh) ev.Add("제품명 일부(제작사 제외) 일치");
             ev.Add("설치 등록 없음");
-            if (root != null && (full || vendorChild || (registered && sh))) { why = "안전: " + string.Join(", ", ev); return Verdict.Safe; }
-            why = "확인 필요: " + string.Join(", ", ev) + (registered && !full && !sh ? " — 폴더 이름이 제품명과 다름" : "") + (root == null ? " — 주요 앱 폴더 밖" : "");
+            if (root != null && !userData && (full || vendorChild || (registered && sh))) { why = "안전: " + string.Join(", ", ev); return Verdict.Safe; }
+            why = "확인 필요: " + string.Join(", ", ev) + (registered && !full && !sh ? " — 폴더 이름이 제품명과 다름" : "") + (userData && (full || vendorChild || sh) ? " — 사용자 데이터 폴더(설정·저장 파일이 있을 수 있음)" : "") + (root == null ? " — 주요 앱 폴더 밖" : "");
             return Verdict.Confirm;
         }
 

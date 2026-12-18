@@ -141,9 +141,10 @@ namespace CleanUninstaller
             Check(f.Contains("googleplaygames") && s.Contains("playgames"), "Google Play Games 제품명: " + string.Join(",", f.Concat(s)));
             Engine.ProductKeys(new App { Name = "Foo Studio 2.4.1 (x64)", Publisher = "" }, out f, out s);
             Check(f.Contains("foostudio241x64") && f.Contains("foostudio"), "버전·비트 표기 제거: " + string.Join(",", f));
+            Check(Engine.BareName("Mozilla Firefox (x64 en-US)") == "Mozilla Firefox" && Engine.BareName("7-Zip 26.06 (x64)") == "7-Zip" && Engine.BareName("Foo (Beta) (64-bit)") == "Foo", "버전·괄호 표기 제거");
             Engine.ProductKeys(new App { Name = "Epic Games Launcher", Publisher = "Epic Games, Inc." }, out f, out s);
             Check(!s.Contains("launcher"), "일반 단어(launcher)는 제품명 근거에서 제외");
-            ok("제작사·제품명 판별 8항목");
+            ok("제작사·제품명 판별 9항목");
 
             Check(Engine.RefersTo("\"C:\\P\\Play Games\\svc.exe\" -run", @"C:\P\Play Games"), "경로 참조(따옴표)");
             Check(Engine.RefersTo(@"C:\P\Play Games\svc.exe", @"C:\P\Play Games"), "경로 참조");
@@ -166,6 +167,7 @@ namespace CleanUninstaller
         static string F1 { get { return Path.Combine(Local, TVendor, "Residue Probe"); } }                       // 등록 경로 + 제작사\제품 → 안전
         static string F2 { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), TName); } } // 전체 이름 → 안전
         static string F3 { get { return Path.Combine(Local, "Residue Probe"); } }                                // 제품명 일부만 → 확인 필요
+        static string F4 { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), TVendor, "Residue Probe"); } } // 사용자 데이터(제작사\제품) → 확인 필요
         static string LinkDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), TName); } }
         static string Lnk { get { return Path.Combine(LinkDir, "Residue Probe.lnk"); } }
         const string RegKey = @"SOFTWARE\" + TVendor + @"\Residue Probe";
@@ -184,7 +186,7 @@ namespace CleanUninstaller
 
         static void Teardown()
         {
-            foreach (var d in new[] { F1, F2, F3, Path.Combine(Local, TVendor), LinkDir }) try { if (Directory.Exists(d)) Directory.Delete(d, true); } catch { }
+            foreach (var d in new[] { F1, F2, F3, F4, Path.Combine(Local, TVendor), Path.GetDirectoryName(F4), LinkDir }) try { if (Directory.Exists(d)) Directory.Delete(d, true); } catch { }
             foreach (var h in new[] { Microsoft.Win32.RegistryHive.CurrentUser, Microsoft.Win32.RegistryHive.LocalMachine })
                 try { using (var b = Engine.Base(h, Microsoft.Win32.RegistryView.Registry64)) b.DeleteSubKeyTree(@"SOFTWARE\" + TVendor, false); } catch { }
             try { Sc("delete " + TSvc); } catch { }
@@ -214,7 +216,8 @@ namespace CleanUninstaller
             string backupDir = null;
             try
             {
-                foreach (var d in new[] { F1, F2, F3, LinkDir }) Directory.CreateDirectory(d);
+                foreach (var d in new[] { F1, F2, F3, F4, LinkDir }) Directory.CreateDirectory(d);
+                File.WriteAllText(Path.Combine(F4, "save.dat"), "s");
                 File.WriteAllText(Path.Combine(F1, "probe.exe"), "probe");
                 File.WriteAllText(Path.Combine(F1, "settings.ini"), "x=1");
                 File.WriteAllText(Path.Combine(F2, "cache.dat"), "c");
@@ -266,6 +269,8 @@ namespace CleanUninstaller
                 expect("폴더", Engine.Canon(F1), Verdict.Safe);
                 expect("폴더", Engine.Canon(F2), Verdict.Safe);
                 expect("폴더", Engine.Canon(F3), Verdict.Confirm);
+                expect("폴더", Engine.Canon(F4), Verdict.Confirm);
+                Check(find("폴더", Engine.Canon(F4)).Why.Contains("사용자 데이터"), "사용자 데이터 이유 표시");
                 expect("바로가기", Lnk, Verdict.Safe);
                 expect("레지스트리", RegKey, Verdict.Safe);
                 var probe = find("파일", Path.Combine(F1, "probe.exe"));
@@ -284,7 +289,7 @@ namespace CleanUninstaller
                 var m = System.Text.RegularExpressions.Regex.Match(result, @"백업: (.+)");
                 backupDir = m.Success ? m.Groups[1].Value.Trim() : null;
                 Check(result.StartsWith("정리 성공 " + chosen.Count + "개 / 실패 0개"), "정리 결과");
-                Check(!Directory.Exists(F1) && !Directory.Exists(F2) && !Directory.Exists(F3) && !File.Exists(Lnk) && !Directory.Exists(LinkDir), "정리 후 파일·폴더·바로가기 없음");
+                Check(!Directory.Exists(F1) && !Directory.Exists(F2) && !Directory.Exists(F3) && !Directory.Exists(F4) && !File.Exists(Lnk) && !Directory.Exists(LinkDir), "정리 후 파일·폴더·바로가기 없음");
                 Check(!KeyExists(Microsoft.Win32.RegistryHive.CurrentUser, RegKey) && (!admin || !KeyExists(Microsoft.Win32.RegistryHive.LocalMachine, RegKey)), "정리 후 레지스트리 없음");
                 if (admin) Check(!KeyExists(Microsoft.Win32.RegistryHive.LocalMachine, @"SYSTEM\CurrentControlSet\Services\" + TSvc) || result.Contains("삭제 예약"), "정리 후 서비스 없음");
                 ok("정리(백업 격리) " + chosen.Count + "개");
@@ -297,7 +302,7 @@ namespace CleanUninstaller
                 string restored = Engine.Restore(manifest, none);
                 log.AppendLine("     " + restored.Replace("\r\n", "\r\n     "));
                 Check(restored.StartsWith("복원 성공 ") && restored.Contains("/ 실패 0개"), "복원 결과");
-                Check(File.Exists(Path.Combine(F1, "settings.ini")) && File.Exists(Path.Combine(F2, "cache.dat")) && File.Exists(Path.Combine(F3, "log.txt")) && File.Exists(Lnk), "복원 후 파일·바로가기");
+                Check(File.Exists(Path.Combine(F1, "settings.ini")) && File.Exists(Path.Combine(F2, "cache.dat")) && File.Exists(Path.Combine(F3, "log.txt")) && File.Exists(Path.Combine(F4, "save.dat")) && File.Exists(Lnk), "복원 후 파일·바로가기");
                 Check(KeyExists(Microsoft.Win32.RegistryHive.CurrentUser, RegKey) && (!admin || KeyExists(Microsoft.Win32.RegistryHive.LocalMachine, RegKey)), "복원 후 레지스트리");
                 if (admin) Check(KeyExists(Microsoft.Win32.RegistryHive.LocalMachine, @"SYSTEM\CurrentControlSet\Services\" + TSvc), "복원 후 서비스 등록 정보");
                 var second = Engine.Restore(manifest, none);

@@ -124,7 +124,7 @@ namespace CleanUninstaller
             return list;
         }
 
-        public static FolderReport Analyze(CancellationToken t, IProgress<string> prog, List<string> roots = null)
+        public static FolderReport Analyze(CancellationToken t, IProgress<string> prog, List<string> roots = null, bool shallow = false)
         {
             var rep = new FolderReport { Start = DateTime.Now };
             long seen = 0; var tick = Stopwatch.StartNew();
@@ -179,7 +179,7 @@ namespace CleanUninstaller
                                     var sub = node.Value;
                                     if (first) { sub = new FolderStat { Path = child.Path, Root = rootPath, Modified = child.Modified }; top.Subs.Add(sub); }
                                     else if (sub != null) sub.Dirs++;
-                                    stack.Push(new KeyValuePair<string, FolderStat>(child.Path, sub));
+                                    if (!shallow) stack.Push(new KeyValuePair<string, FolderStat>(child.Path, sub)); // shallow: 2단계 폴더 이름만(크기 없음) — 시험용
                                 }
                                 else AddFile(child, top, node.Value, rep);
                             }

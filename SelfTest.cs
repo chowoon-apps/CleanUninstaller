@@ -49,7 +49,7 @@ namespace CleanUninstaller
                 LeftoverTests(ok);
                 ResidueNameTests(ok);
                 FolderAnalysisTests(ok, log);
-                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); }
+                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); OrphanTests(ok, log, apps); }
                 else log.AppendLine("INFO 정리·복원 시험 생략 (CU_SELFTEST_FIXTURES=1 일 때만 실행)");
 
                 using (var f = new MainForm()) { var h = f.Handle; Check(f.Text == AppInfo.Title, "창 제목"); }
@@ -468,6 +468,61 @@ namespace CleanUninstaller
                 try { if (Directory.Exists(link)) Directory.Delete(link, false); } catch { }
                 try { Directory.Delete(root, true); } catch { }
                 try { Directory.Delete(reports, true); } catch { }
+            }
+        }
+
+        /// <summary>
+        /// N7 주인 없는 흔적: 가짜 흔적(오래된 폴더)은 확인 필요, 최근 폴더·설치된 프로그램 폴더·시스템 폴더는 목록에서 빠지거나 정리 불가인지 확인.
+        /// 빌드 서버의 실제 폴더(설치된 프로그램 수백 개)로 오탐도 조사합니다. 아무것도 지우지 않습니다.
+        /// </summary>
+        internal static void OrphanTests(Action<string> ok, StringBuilder log, List<App> apps)
+        {
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string oldDir = Path.Combine(local, "CUOrphanZq9 Old Tool"), freshDir = Path.Combine(local, "CUOrphanZq9 Fresh Tool");
+            try
+            {
+                Directory.CreateDirectory(oldDir); File.WriteAllText(Path.Combine(oldDir, "data.bin"), "x");
+                Directory.CreateDirectory(freshDir); File.WriteAllText(Path.Combine(freshDir, "data.bin"), "x");
+                Directory.SetLastWriteTime(oldDir, DateTime.Now.AddDays(-40));
+                var rep = FolderAnalysis.Analyze(CancellationToken.None, new Progress<string>(_ => { }), FolderAnalysis.DefaultRoots(), true);
+                var sw = Stopwatch.StartNew();
+                var list = Orphans.Find(rep, apps, CancellationToken.None);
+                sw.Stop();
+                Func<string, Orphans.Item> find = p => list.FirstOrDefault(x => string.Equals(x.Stat.Path, p, StringComparison.OrdinalIgnoreCase));
+                var o1 = find(oldDir); var o2 = find(freshDir);
+                Check(o1 != null && o1.Verdict == Verdict.Confirm, "오래된 가짜 흔적은 확인 필요: " + (o1 == null ? "없음" : o1.Verdict + " " + o1.Why));
+                Check(o2 != null && o2.Verdict == Verdict.Blocked && o2.Why.Contains("최근"), "최근 폴더는 정리 불가: " + (o2 == null ? "없음" : o2.Verdict + " " + o2.Why));
+                Check(list.All(x => x.Verdict != Verdict.Safe), "주인 없는 흔적에 안전 판정");
+
+                string win = Engine.Canon(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+                var bad = new List<string>();
+                foreach (var x in list)
+                {
+                    string p = Engine.Canon(x.Stat.Path);
+                    var owner = apps.FirstOrDefault(a => a.Location.Length > 3 && Engine.Overlap(p, a.Location));
+                    if (owner != null) bad.Add(p + " ← 설치된 " + owner.Name + " 위치와 겹침");
+                    if (Engine.Overlap(p, win)) bad.Add(p + " ← Windows 폴더");
+                    string n = Engine.Norm(Path.GetFileName(p));
+                    if (n.StartsWith("microsoft") || n.StartsWith("windows")) bad.Add(p + " ← Microsoft/Windows 이름");
+                    if (x.Verdict != Verdict.Blocked) log.AppendLine("     흔적 후보: " + x.Verdict + " | " + p + " | " + FolderAnalysis.Size(x.Stat.Bytes) + " | " + x.Why);
+                }
+                foreach (var b in bad) log.AppendLine("     오탐: " + b);
+                log.AppendLine("INFO 정리 불가로 표시된 흔적 " + list.Count(x => x.Verdict == Verdict.Blocked) + "개(예: " + string.Join(" / ", list.Where(x => x.Verdict == Verdict.Blocked).Take(5).Select(x => Path.GetFileName(x.Stat.Path) + ": " + x.Why)) + ")");
+                Check(bad.Count == 0, "주인 없는 흔적 오탐 " + bad.Count + "건");
+                ok("주인 없는 흔적: 빌드 서버 실제 폴더에서 후보 " + list.Count(x => x.Verdict != Verdict.Blocked) + "개(가짜 흔적 포함), 정리 불가 " + list.Count(x => x.Verdict == Verdict.Blocked) + "개, 설치 프로그램·Windows 겹침 0건, 판별 " + sw.ElapsedMilliseconds + "ms");
+
+                // 흔적 검사로 넘겼을 때(실제 정리 경로)도 같은 판정인지
+                var app = new App { Name = Path.GetFileName(oldDir), Location = Engine.Canon(oldDir), Manual = true };
+                var r = Engine.Scan(app, apps, CancellationToken.None, new Progress<string>(_ => { }), false);
+                var h = r.Hits.FirstOrDefault(x => x.Kind == "폴더" && string.Equals(x.Path, Engine.Canon(oldDir), StringComparison.OrdinalIgnoreCase));
+                Check(h != null && h.Verdict == Verdict.Confirm, "흔적 검사로 넘긴 뒤 판정: " + (h == null ? "없음" : h.Verdict + " " + h.Why));
+                Check(Directory.Exists(oldDir) && Directory.Exists(freshDir), "판별 중 삭제 없음");
+                ok("주인 없는 흔적 → 흔적 검사 연결, 삭제 없음");
+            }
+            finally
+            {
+                try { Directory.Delete(oldDir, true); } catch { }
+                try { Directory.Delete(freshDir, true); } catch { }
             }
         }
 

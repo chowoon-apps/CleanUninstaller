@@ -17,7 +17,8 @@ namespace CleanUninstaller
     {
         TabControl tabs; TabPage pagePrograms, pageFolders;
         FolderReport folderRep;
-        ListView fTop, fSub, fLarge, fCache, fErrors;
+        ListView fTop, fSub, fLarge, fCache, fErrors, fOrphan;
+        List<Orphans.Item> orphans = new List<Orphans.Item>();
         Label fSummary; Button fStart, fSave;
 
         /// <summary>정렬용 값(문자열·숫자)을 Tag에 넣고 열 머리글 클릭으로 정렬합니다.</summary>
@@ -38,8 +39,17 @@ namespace CleanUninstaller
             var l = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, ShowItemToolTips = true };
             for (int i = 0; i < cols.Length; i += 2) l.Columns.Add((string)cols[i], (int)cols[i + 1], i == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right);
             var s = new Sorter(); l.ListViewItemSorter = s;
+            l.Resize += (o, e) => FitFirstColumn(l);
             l.ColumnClick += (o, e) => { if (s.Col == e.Column) s.Desc = !s.Desc; else { s.Col = e.Column; s.Desc = e.Column > 0; } l.Sort(); };
             return l;
+        }
+
+        /// <summary>첫 번째(경로) 열을 남는 너비에 맞춰 가로 스크롤이 생기지 않게 합니다.</summary>
+        static void FitFirstColumn(ListView l)
+        {
+            if (l.Columns.Count == 0) return;
+            int others = 0; for (int i = 1; i < l.Columns.Count; i++) others += l.Columns[i].Width;
+            l.Columns[0].Width = Math.Max(220, l.ClientSize.Width - others - 4);
         }
 
         static ListViewItem StatItem(FolderStat s, bool withRoot)
@@ -71,23 +81,30 @@ namespace CleanUninstaller
             fStart.Click += async (s, e) => await AnalyzeFolders();
             fSave.Click += (s, e) => SaveFolderReport();
 
-            fTop = MakeList("최상위 항목", 380, "실제 크기", 90, "디스크 저장(추정)", 120, "파일 수", 80, "하위 폴더", 75, "수정 날짜", 85, "검사 위치", 200);
+            fTop = MakeList("최상위 항목", 380, "실제 크기", 85, "디스크 저장(추정)", 115, "파일 수", 70, "하위 폴더", 70, "수정 날짜", 80, "검사 위치", 150);
             fSub = MakeList("2단계 폴더 (위에서 고른 항목 안)", 380, "실제 크기", 90, "디스크 저장(추정)", 120, "파일 수", 80, "하위 폴더", 75, "수정 날짜", 85);
             fLarge = MakeList("큰 파일 (50MB 이상, 최대 200개)", 520, "실제 크기", 90, "디스크 저장(추정)", 120, "수정 날짜", 85);
             fCache = MakeList("캐시·임시·로그 후보 (이름 기준 참고용 — 삭제 승인 아님)", 520, "실제 크기", 90, "디스크 저장(추정)", 120, "파일 수", 80, "하위 폴더", 75, "수정 날짜", 85);
             fErrors = MakeList("검사 오류 (접근 권한 등, 최대 100개 예시)", 900);
+            fOrphan = MakeList("주인 없는 흔적 — 지금 설치된 프로그램과 연결되지 않는 폴더 (오른쪽 클릭 → 흔적 검사로 확인)", 400, "실제 크기", 85, "수정 날짜", 80, "판정", 75, "이유", 330);
             fTop.SelectedIndexChanged += (s, e) => ShowSubs();
 
             var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = 230 };
             split.Panel1.Controls.Add(fTop); split.Panel2.Controls.Add(fSub);
             var inner = new TabControl { Dock = DockStyle.Fill };
-            foreach (var p in new[] { Tuple.Create("폴더별 용량", (Control)split), Tuple.Create("큰 파일", (Control)fLarge), Tuple.Create("캐시·임시·로그 후보", (Control)fCache), Tuple.Create("검사 오류", (Control)fErrors) })
+            foreach (var p in new[] { Tuple.Create("폴더별 용량", (Control)split), Tuple.Create("큰 파일", (Control)fLarge), Tuple.Create("캐시·임시·로그 후보", (Control)fCache), Tuple.Create("주인 없는 흔적", (Control)fOrphan), Tuple.Create("검사 오류", (Control)fErrors) })
             { var tp = new TabPage(p.Item1); tp.Controls.Add(p.Item2); inner.TabPages.Add(tp); }
             pageFolders.Controls.Add(inner); pageFolders.Controls.Add(top);
 
-            foreach (var l in new[] { fTop, fSub, fCache, fLarge }) l.ContextMenuStrip = FolderMenu(l);
+            foreach (var l in new[] { fTop, fSub, fCache, fLarge, fOrphan }) l.ContextMenuStrip = FolderMenu(l);
             tabs.TabPages.Add(pagePrograms); tabs.TabPages.Add(pageFolders);
-            tabs.SelectedIndexChanged += (s, e) => search.Visible = tabs.SelectedTab == pagePrograms;
+            tabs.SelectedIndexChanged += (s, e) =>
+            {
+                bool programs = tabs.SelectedTab == pagePrograms;
+                search.Visible = programs;
+                if (search.Parent != null) search.Parent.Height = programs ? 80 : 80 - search.Height;
+                if (programs) Render(); else status.Text = folderRep == null ? "폴더 분석: 아직 분석하지 않았습니다. [분석 시작]을 누르세요." : FolderStatusLine();
+            };
         }
 
         ContextMenuStrip FolderMenu(ListView l)
@@ -130,25 +147,52 @@ namespace CleanUninstaller
         string FolderSummary()
         {
             var r = folderRep;
-            return (r.Cancelled ? "분석 취소됨(일부 결과) · " : "분석 완료 · ") + r.Start.ToString("HH:mm") + " · 실제 " + FolderAnalysis.Size(r.TotalBytes) + " / 디스크 저장(추정) " + FolderAnalysis.Size(r.TotalStored) +
-                " · 큰 파일 " + r.Large.Count + "개 · 캐시 후보 " + r.Cache.Count + "개 · 오류 " + r.Errors.ToString("N0") + "건 · 연결 경로 건너뜀 " + r.Skipped.ToString("N0") + "건 · " + (int)(r.End - r.Start).TotalSeconds + "초" +
+            return (r.Cancelled ? "분석 취소됨(일부 결과)" : "분석 완료") + " · " + r.Start.ToString("HH:mm") + " · " + Math.Max(1, (int)(r.End - r.Start).TotalSeconds) + "초 · 실제 " + FolderAnalysis.Size(r.TotalBytes) + " / 디스크 저장(추정) " + FolderAnalysis.Size(r.TotalStored) + "\r\n" +
+                "큰 파일 " + r.Large.Count + "개 · 캐시 후보 " + r.Cache.Count + "개 · 주인 없는 흔적 " + orphans.Count(x => x.Verdict != Verdict.Blocked) + "개(정리 불가 " + orphans.Count(x => x.Verdict == Verdict.Blocked) + "개 별도) · 오류 " + r.Errors.ToString("N0") + "건 · 연결 경로 건너뜀 " + r.Skipped.ToString("N0") + "건" +
                 (r.StoredApi ? "" : "\r\n디스크 저장 크기를 확인할 수 없어 실제 크기만 참고하세요.");
+        }
+
+        string FolderStatusLine()
+        {
+            var r = folderRep;
+            return "폴더 분석 " + r.Start.ToString("MM-dd HH:mm") + " · 검사 위치 " + r.Roots.Count(x => !x.Unavailable) + "곳 · 파일 " + r.Roots.Sum(x => x.Total.Files).ToString("N0") + "개 · 실제 " + FolderAnalysis.Size(r.TotalBytes);
         }
 
         async Task AnalyzeFolders()
         {
             if (busy) return;
-            try { folderRep = await Run("폴더 분석", true, (t, p) => FolderAnalysis.Analyze(t, p)); }
+            var apps = desktop.ToList();
+            try
+            {
+                folderRep = await Run("폴더 분석", true, (t, p) =>
+                {
+                    var rep = FolderAnalysis.Analyze(t, p);
+                    p.Report("주인 없는 흔적 판별 중");
+                    try { orphans = rep.Cancelled ? new List<Orphans.Item>() : Orphans.Find(rep, apps, t); }
+                    catch (OperationCanceledException) { orphans = new List<Orphans.Item>(); }
+                    return rep;
+                });
+            }
             catch (Exception e) { Engine.Log("폴더 분석 오류: " + e); Info("폴더 분석 오류: " + e.Message); return; }
             var r = folderRep;
-            foreach (var l in new[] { fTop, fSub, fLarge, fCache, fErrors }) { l.BeginUpdate(); l.Items.Clear(); }
+            foreach (var l in new[] { fTop, fSub, fLarge, fCache, fErrors, fOrphan }) { l.BeginUpdate(); l.Items.Clear(); }
+            foreach (var o in orphans)
+            {
+                var it = new ListViewItem(new[] { o.Stat.Path, FolderAnalysis.Size(o.Stat.Bytes), o.Stat.Modified == DateTime.MinValue ? "" : o.Stat.Modified.ToString("yyyy-MM-dd"), o.Verdict == Verdict.Blocked ? "정리 불가" : "확인 필요", o.Why })
+                { Tag = new object[] { o.Stat.Path, o.Stat.Bytes, o.Stat.Modified, (o.Verdict == Verdict.Blocked ? "1" : "0") + (long.MaxValue - o.Stat.Bytes).ToString("D19"), o.Why }, ToolTipText = o.Why };
+                it.ForeColor = o.Verdict == Verdict.Blocked ? Color.Gray : (dark ? Color.Orange : Color.DarkOrange);
+                fOrphan.Items.Add(it);
+            }
+            var os = (Sorter)fOrphan.ListViewItemSorter; os.Col = 3; os.Desc = false; // 확인 필요 먼저, 그 안에서 큰 순서
             foreach (var root in r.Roots) foreach (var i in root.Items) fTop.Items.Add(StatItem(i, true));
             foreach (var root in r.Roots.Where(x => x.Unavailable)) fErrors.Items.Add(new ListViewItem(root.Path + " :: " + root.Note) { Tag = new object[] { root.Path } });
             foreach (var f in r.Large) fLarge.Items.Add(new ListViewItem(new[] { f.Path, FolderAnalysis.Size(f.Bytes), FolderAnalysis.Size(f.Stored), f.Modified.ToString("yyyy-MM-dd") }) { Tag = new object[] { f.Path, f.Bytes, f.Stored, f.Modified } });
             foreach (var c in r.Cache) fCache.Items.Add(StatItem(c, false));
             foreach (var e in r.Examples) fErrors.Items.Add(new ListViewItem(e) { Tag = new object[] { e } });
             var s = (Sorter)fTop.ListViewItemSorter; s.Col = 2; s.Desc = true;
-            foreach (var l in new[] { fTop, fSub, fLarge, fCache, fErrors }) { l.Sort(); l.EndUpdate(); }
+            foreach (var l in new[] { fTop, fSub, fLarge, fCache, fErrors }) { l.Sort(); FitFirstColumn(l); l.EndUpdate(); }
+            fOrphan.Sort(); FitFirstColumn(fOrphan); fOrphan.EndUpdate();
+            if (tabs.SelectedTab == pageFolders) status.Text = FolderStatusLine();
             fSave.Enabled = true;
             fSummary.Text = FolderSummary();
             Engine.Log("폴더 분석: 실제 " + FolderAnalysis.Size(r.TotalBytes) + ", 오류 " + r.Errors + (r.Cancelled ? ", 취소" : ""));
@@ -209,7 +253,7 @@ namespace CleanUninstaller
         void ThemeFolders()
         {
             if (fTop == null) return;
-            foreach (var l in new[] { fTop, fSub, fLarge, fCache, fErrors }) { l.BackColor = lv.BackColor; l.ForeColor = lv.ForeColor; }
+            foreach (var l in new[] { fTop, fSub, fLarge, fCache, fErrors, fOrphan }) { l.BackColor = lv.BackColor; l.ForeColor = lv.ForeColor; }
             fSummary.ForeColor = ForeColor;
         }
     }

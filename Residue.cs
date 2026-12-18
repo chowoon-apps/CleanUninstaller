@@ -32,6 +32,8 @@ namespace CleanUninstaller
             "microsoft","windows","google","software","application","applications","system","packages","installer" });
         static readonly string[] ReservedKeys = { "Microsoft", "Windows", "Classes", "Policies", "RegisteredApplications", "Clients", "Wow6432Node", "CleanUninstaller", "Intel", "AMD", "NVIDIA Corporation", "ODBC", "Khronos", "Partner" };
 
+        public static bool IsGenericName(string norm) { return Generic.Contains(norm); }
+
         /// <summary>제작사 이름에서 LLC·Inc.·Corporation·주식회사 같은 법인 표기를 떼고 정규화합니다. "Google LLC" → "google"</summary>
         public static string Vendor(string publisher)
         {
@@ -152,7 +154,10 @@ namespace CleanUninstaller
             public List<string> Exact; // 짧은 이름 포함 전체·버전 뺀 이름(등록 경로 폴더 이름 비교에만 사용)
             public HashSet<string> Dependents = new HashSet<string>(CI); // 다른 서비스가 의존하는 서비스 이름
 
-            public static Ctx Build(App a, List<App> apps, bool running = true)
+            public static Ctx Build(App a, List<App> apps, bool running = true) { return Build(a, apps, running ? RunningImages() : new List<string>(), null); }
+
+            /// <summary>여러 후보를 한꺼번에 판정할 때: 실행 중 프로세스·서비스 의존 정보를 한 번만 모아 함께 씁니다.</summary>
+            public static Ctx Build(App a, List<App> apps, List<string> runningImages, HashSet<string> dependents)
             {
                 var c = new Ctx { A = a, Present = Present(a) };
                 c.Others = apps.Where(b => b.Id != a.Id && !(b.Key == a.Key && b.Hive == a.Hive && b.View == a.View && b.Key.Length > 0)).ToList();
@@ -160,7 +165,7 @@ namespace CleanUninstaller
                 List<string> f, s; ProductKeys(a, out f, out s); c.Full = f; c.Short = s;
                 c.VendorKey = Vendor(a.Publisher);
                 c.Exact = new[] { Norm(a.Name), Norm(BareName(a.Name)) }.Where(x => x.Length >= 2 && !Generic.Contains(x)).Distinct().ToList();
-                c.Running = running ? RunningImages() : new List<string>();
+                c.Running = runningImages ?? new List<string>();
                 if (a.Manual)
                 {
                     var mine = new HashSet<string>(c.Full.Concat(c.Exact).Where(x => x.Length >= 5));
@@ -170,6 +175,7 @@ namespace CleanUninstaller
                         if (of.Concat(new[] { Norm(o.Name), Norm(BareName(o.Name)) }).Any(mine.Contains)) { c.Twin = o.Name; break; }
                     }
                 }
+                if (dependents != null) { c.Dependents = dependents; return c; }
                 try
                 {
                     using (var b = Base(RegistryHive.LocalMachine, RegistryView.Registry64))

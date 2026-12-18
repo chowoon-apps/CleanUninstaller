@@ -1,0 +1,33 @@
+# CleanUninstaller
+
+Windows 11 x64용 한글 프로그램 제거 도구입니다. Geek Uninstaller처럼 간결한 목록 화면, 일반·정밀·일괄 제거, 잔여물 검사와 백업 후 정리를 목표로 합니다.
+
+- 포터블: **`CleanUninstaller.exe` 파일 하나**를 원하는 폴더에 두고 실행합니다(설치 없음).
+- 관리자 권한으로 실행됩니다(UAC 확인 창이 뜹니다).
+- 설정·로그·백업: `%LOCALAPPDATA%\CleanUninstaller`
+- 업데이트: **[도움말 → 업데이트 확인]** (누를 때만 확인, 백그라운드 실행 없음)
+- 필요 환경: Windows 11 x64, .NET Framework 4.8 (Windows 11 기본 포함)
+
+## 내려받기
+[Releases](https://github.com/chowoon-apps/CleanUninstaller/releases)에서 최신 `CleanUninstaller.exe`를 받습니다.
+
+## 폴더 구성
+| 경로 | 내용 |
+|---|---|
+| `Main.cs` | 프로그램 본체(목록, 제거, 잔여물 검사, 백업·복원, 화면) |
+| `Updater.cs` | 버전 정보, GitHub 업데이트, 0.2.0 실행 파일 흔적 정리 |
+| `SelfTest.cs` | GitHub 빌드 서버에서 릴리스 전에 실행하는 자체 검사 |
+| `tests/` | 개발 환경용 업데이트 모듈 시험(가짜 GitHub 서버) |
+| `release-notes/` | 릴리스 설명(버전별) |
+| `docs/` | 인수인계 문서, 개선 목록 |
+| `legacy/` | 0.2.0 Go 런처 원본, 0.1.4 배포본(0.1.x 백업 복원용) |
+
+## 빌드
+```
+dotnet build -c Release
+```
+결과: `bin/Release/net48/CleanUninstaller.exe`. 릴리스 방법은 [RELEASING.md](RELEASING.md)를 보세요.
+
+## 이전 버전 백업
+- 0.2.0 백업(`BackupsV2`)은 그대로 복원할 수 있습니다(도구 → 백업 복원).
+- 0.1.x 백업(`Backups`)은 `legacy/CleanUninstaller-0.1.4.zip`의 0.1.4로만 복원할 수 있습니다.

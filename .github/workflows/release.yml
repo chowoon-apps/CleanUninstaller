@@ -1,0 +1,106 @@
+# v로 시작하는 태그(예: v0.2.1)를 올리거나 Actions에서 [Run workflow]를 누르면 GitHub의 Windows 서버가
+# 빌드 → 버전 확인 → 자체 검사 → 업데이트 교체·되돌리기 시험을 한 뒤 "임시 저장(Draft)" 릴리스를 만듭니다.
+# Draft는 [업데이트 확인]에 나타나지 않습니다. 저장소 주인이 GitHub에서 [Publish release]를 눌러야 배포됩니다.
+# 시험은 아무 프로그램도 제거하지 않습니다(읽기 전용 조회 + 임시 폴더 안 파일만 사용).
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 빌드 (.NET Framework 4.8, x64)
+        run: dotnet build -c Release -nologo
+
+      - name: 버전 확인 (태그로 시작했으면 태그와 일치해야 함)
+        id: ver
+        shell: pwsh
+        run: |
+          $fv = [Version](Get-Item bin/Release/net48/CleanUninstaller.exe).VersionInfo.FileVersion
+          $v = "$($fv.Major).$($fv.Minor).$($fv.Build)"
+          if ('${{ github.ref_type }}' -eq 'tag') {
+            $tag = '${{ github.ref_name }}'.TrimStart('v')
+            if ($tag -ne $v) { throw "EXE 버전 $v 와 태그 $tag 가 다릅니다." }
+          }
+          "tag=v$v" >> $env:GITHUB_OUTPUT
+          Write-Host "릴리스 버전: v$v"
+
+      - name: 자체 검사 (실제 Windows, 읽기 전용)
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP 'selftest'; New-Item -ItemType Directory $d -Force | Out-Null
+          $exe = Join-Path $d 'CleanUninstaller.exe'; Copy-Item bin/Release/net48/CleanUninstaller.exe $exe
+          $report = Join-Path $d 'report.txt'
+          $p = Start-Process -FilePath $exe -ArgumentList "--self-test `"$report`"" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); throw '자체 검사 시간 초과' }
+          $r = if (Test-Path $report) { Get-Content $report -Raw -Encoding utf8 } else { '(보고서 없음)' }
+          Write-Host "종료 코드: $($p.ExitCode)"; Write-Host $r
+          $last = ($r.Trim() -split "`n")[-1].Trim()
+          if ($p.ExitCode -ne 0 -or $last -ne 'PASS') { throw '자체 검사 실패' }
+
+      - name: 업데이트 교체 시험 (실행 중 EXE 교체 → 새 버전 시작 신호 → .old 정리)
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP 'update'; New-Item -ItemType Directory $d -Force | Out-Null
+          $exe = Join-Path $d 'CleanUninstaller.exe'; Copy-Item bin/Release/net48/CleanUninstaller.exe $exe
+          $h = (Get-FileHash $exe -Algorithm SHA256).Hash
+          $report = Join-Path $d 'report.txt'
+          $p = Start-Process -FilePath $exe -ArgumentList "--self-test-update `"$report`"" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw '시간 초과' }
+          $r = if (Test-Path $report) { Get-Content $report -Raw -Encoding utf8 } else { '(보고서 없음)' }
+          Write-Host "이전 버전 역할: 종료 코드 $($p.ExitCode) / $r"
+          $child = "$report.child"
+          for ($i = 0; $i -lt 120 -and -not (Test-Path $child); $i++) { Start-Sleep -Milliseconds 500 }
+          Start-Sleep -Seconds 1
+          $c = if (Test-Path $child) { Get-Content $child -Raw -Encoding utf8 } else { '(보고서 없음)' }
+          Write-Host "새 버전 역할: $c"
+          if ($p.ExitCode -ne 0 -or $r.Trim() -ne 'PARENT-OK' -or $c.Trim() -ne 'PASS') { throw '업데이트 교체 시험 실패' }
+          if (Test-Path "$exe.old") { throw '.old 파일이 남음' }
+          if (Test-Path "$exe.download") { throw '.download 파일이 남음' }
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $h) { throw '교체된 EXE가 다름' }
+          Write-Host '업데이트 교체 시험 통과'
+
+      - name: 업데이트 되돌리기 시험 (새 버전이 시작 중 종료 → 이전 버전 복원)
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP 'rollback'; New-Item -ItemType Directory $d -Force | Out-Null
+          $exe = Join-Path $d 'CleanUninstaller.exe'; Copy-Item bin/Release/net48/CleanUninstaller.exe $exe
+          $report = Join-Path $d 'report.txt'
+          $p = Start-Process -FilePath $exe -ArgumentList "--self-test-update `"$report`" fail" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw '시간 초과' }
+          $r = if (Test-Path $report) { Get-Content $report -Raw -Encoding utf8 } else { '(보고서 없음)' }
+          Write-Host "종료 코드 $($p.ExitCode) / $r"
+          if ($p.ExitCode -ne 0 -or -not $r.StartsWith('PASS-ROLLBACK')) { throw '되돌리기 시험 실패' }
+          if (-not (Test-Path $exe) -or (Test-Path "$exe.old")) { throw '되돌린 뒤 파일 상태 이상' }
+          Write-Host '되돌리기 시험 통과'
+
+      - name: 실행 파일 보관
+        uses: actions/upload-artifact@v4
+        with:
+          name: CleanUninstaller-exe
+          path: bin/Release/net48/CleanUninstaller.exe
+
+      - name: 임시 저장(Draft) 릴리스 만들기
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = '${{ steps.ver.outputs.tag }}'
+          gh release view $tag 2>$null; if ($LASTEXITCODE -eq 0) { throw "$tag 릴리스가 이미 있습니다. 버전을 올리세요." }
+          $h = (Get-FileHash bin/Release/net48/CleanUninstaller.exe -Algorithm SHA256).Hash
+          $notesFile = "release-notes/$tag.md"
+          $notes = if (Test-Path $notesFile) { Get-Content $notesFile -Raw -Encoding utf8 } else { "CleanUninstaller $tag" }
+          "$notes`n`nSHA256: $h" | Set-Content -Path notes.md -Encoding utf8
+          gh release create $tag bin/Release/net48/CleanUninstaller.exe --draft --target $env:GITHUB_SHA --title "CleanUninstaller $($tag.TrimStart('v'))" --notes-file notes.md

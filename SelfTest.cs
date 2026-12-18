@@ -48,7 +48,7 @@ namespace CleanUninstaller
                 UpdateParseTests(ok);
                 LeftoverTests(ok);
                 ResidueNameTests(ok);
-                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") ResidueFixtureTests(ok, log);
+                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); }
                 else log.AppendLine("INFO 정리·복원 시험 생략 (CU_SELFTEST_FIXTURES=1 일 때만 실행)");
 
                 using (var f = new MainForm()) { var h = f.Handle; Check(f.Text == AppInfo.Title, "창 제목"); }
@@ -309,6 +309,35 @@ namespace CleanUninstaller
                 Teardown();
                 try { if (backupDir != null && Engine.Under(Engine.Canon(backupDir), Engine.Canon(Engine.BackupRoot))) Directory.Delete(backupDir, true); } catch { }
             }
+        }
+
+        /// <summary>
+        /// 오탐 조사: 실제 설치된 프로그램 하나하나를 "방금 제거됐다"고 가정하고(등록 키 없이) 검사해,
+        /// 정리 가능 판정이 Windows·공용 폴더나 다른 프로그램 폴더에 나오지 않는지 확인합니다. 아무것도 지우지 않습니다.
+        /// </summary>
+        internal static void FalsePositiveSurvey(Action<string> ok, StringBuilder log, List<App> apps)
+        {
+            var sw = Stopwatch.StartNew(); int scanned = 0, safe = 0, confirm = 0; var bad = new List<string>();
+            string win = Engine.Canon(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+            foreach (var real in apps.Where(x => !x.Protected && !x.Hidden).Take(80))
+            {
+                if (sw.Elapsed.TotalMinutes > 5) break;
+                var pretend = new App { Name = real.Name, Publisher = real.Publisher, Version = real.Version, Location = real.Location, Icon = real.Icon, Command = real.Command, Hive = real.Hive, View = real.View, Key = "" };
+                var others = apps.Where(x => x.Id != real.Id).ToList();
+                var r = Engine.Scan(pretend, others, CancellationToken.None, new Progress<string>(_ => { }), false);
+                scanned++;
+                foreach (var h in r.Hits.Where(x => x.Allowed))
+                {
+                    if (h.Verdict == Verdict.Safe) safe++; else confirm++;
+                    log.AppendLine("     모의 " + h.Verdict + " | " + real.Name + " | " + h.Kind + " | " + h.Path + " | " + h.Why);
+                    bool underWin = h.Path.Length > 3 && Engine.Overlap(Engine.Canon(h.Path), win);
+                    bool otherLoc = (h.Kind == "폴더" || h.Kind == "파일") && others.Any(o => o.Location.Length > 3 && Engine.Overlap(Engine.Canon(h.Path), o.Location));
+                    if (underWin || otherLoc) bad.Add(real.Name + " → " + h.Kind + " " + h.Path + (underWin ? " (Windows 폴더)" : " (다른 프로그램 폴더)"));
+                }
+            }
+            foreach (var b in bad) log.AppendLine("     오탐: " + b);
+            Check(bad.Count == 0, "오탐 " + bad.Count + "건");
+            ok("오탐 조사: 설치된 프로그램 " + scanned + "개를 제거된 것으로 가정 → 안전 " + safe + " · 확인 필요 " + confirm + "개, Windows·다른 프로그램 폴더 0건, " + (int)sw.Elapsed.TotalSeconds + "초");
         }
 
         static string Hash(string file)

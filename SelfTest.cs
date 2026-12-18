@@ -437,12 +437,12 @@ namespace CleanUninstaller
 
                 if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1")
                 {
-                    FolderAnalysis.DiagStoredTicks = FolderAnalysis.DiagLenTicks = FolderAnalysis.DiagCalls = 0;
+                    FolderAnalysis.DiagStoredCalls = FolderAnalysis.DiagFiles = 0;
                     var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
                     var full = FolderAnalysis.Analyze(limit.Token, new Progress<string>(_ => { }));
                     log.AppendLine("INFO 실제 6곳 분석: " + (full.Cancelled ? "2분 한도로 중단, " : "") + (int)(full.End - full.Start).TotalSeconds + "초, 실제 " + FolderAnalysis.Size(full.TotalBytes) + ", 저장(추정) " + FolderAnalysis.Size(full.TotalStored) +
                         ", 파일 " + full.Roots.Sum(x => x.Total.Files).ToString("N0") + "개, 큰 파일 " + full.Large.Count + ", 캐시 후보 " + full.Cache.Count + ", 오류 " + full.Errors + ", 연결 경로 " + full.Skipped);
-                    log.AppendLine("INFO 진단: 파일 " + FolderAnalysis.DiagCalls + "개, 크기 읽기 " + FolderAnalysis.DiagLenTicks * 1000 / Stopwatch.Frequency + "ms, 저장 크기 API " + FolderAnalysis.DiagStoredTicks * 1000 / Stopwatch.Frequency + "ms");
+                    log.AppendLine("INFO 확인한 파일 " + FolderAnalysis.DiagFiles.ToString("N0") + "개(초당 " + (FolderAnalysis.DiagFiles / Math.Max(1, (full.End - full.Start).TotalSeconds)).ToString("N0") + "개), 저장 크기 API 호출 " + FolderAnalysis.DiagStoredCalls.ToString("N0") + "번(압축·스파스 파일만)");
                     foreach (var x in full.Roots) log.AppendLine("     " + x.Path + " | " + FolderAnalysis.Size(x.Total.Bytes) + " | 파일 " + x.Total.Files.ToString("N0") + " | 오류 " + x.Errors + (x.Unavailable ? " | " + x.Note : ""));
                     Check(!full.Cancelled, "실제 6곳 분석이 2분 안에 끝나지 않음");
                     ok("실제 6곳 분석 완료");

@@ -78,12 +78,56 @@ namespace CleanUninstaller
                 .Where(x => !string.IsNullOrEmpty(x)).Select(Engine.Canon).Where(x => x.Length > 3).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
-        static bool IsLink(FileSystemInfo i) { return (i.Attributes & FileAttributes.ReparsePoint) != 0; }
+        // ── Windows 기본 목록 함수(FindFirstFileEx, 큰 묶음 읽기). .NET 객체를 파일마다 만들지 않아 빠르고, \\?\ 접두어로 260자 넘는 경로도 읽습니다.
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct FindData
+        {
+            public uint Attr; public uint CreLow, CreHigh, AccLow, AccHigh, WriteLow, WriteHigh; public uint SizeHigh, SizeLow, R0, R1;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string Alt;
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr FindFirstFileExW(string name, int level, out FindData data, int op, IntPtr filter, int flags);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool FindNextFileW(IntPtr h, out FindData data);
+        [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr h);
+        const uint DIR = 0x10, LINK = 0x400, COMPRESSED = 0x800, SPARSE = 0x200;
+
+        struct Entry { public string Path; public uint Attr; public long Size; public DateTime Modified; }
+
+        static string Long(string p) { return p.StartsWith(@"\\") ? @"\\?\UNC\" + p.Substring(2) : @"\\?\" + p; }
+
+        /// <summary>폴더 하나의 항목 목록. 열지 못하면 오류 메시지를 돌려주고 빈 목록.</summary>
+        static List<Entry> List(string dir, out string err)
+        {
+            err = null; var list = new List<Entry>();
+            FindData d;
+            IntPtr h = FindFirstFileExW(Long(dir.TrimEnd('\\')) + "\\*", 1 /*Basic*/, out d, 0, IntPtr.Zero, 2 /*LARGE_FETCH*/);
+            if (h == new IntPtr(-1))
+            {
+                int code = Marshal.GetLastWin32Error();
+                if (code != 2 && code != 18) err = code == 5 ? "액세스 거부" : new System.ComponentModel.Win32Exception(code).Message;
+                return list;
+            }
+            try
+            {
+                do
+                {
+                    if (d.Name == "." || d.Name == "..") continue;
+                    long ft = ((long)d.WriteHigh << 32) | d.WriteLow;
+                    DateTime m; try { m = ft > 0 ? DateTime.FromFileTime(ft) : DateTime.MinValue; } catch { m = DateTime.MinValue; }
+                    list.Add(new Entry { Path = dir.TrimEnd('\\') + "\\" + d.Name, Attr = d.Attr, Size = ((long)d.SizeHigh << 32) | d.SizeLow, Modified = m });
+                }
+                while (FindNextFileW(h, out d));
+                int code = Marshal.GetLastWin32Error();
+                if (code != 18 && code != 0) err = new System.ComponentModel.Win32Exception(code).Message;
+            }
+            finally { FindClose(h); }
+            return list;
+        }
 
         public static FolderReport Analyze(CancellationToken t, IProgress<string> prog, List<string> roots = null)
         {
             var rep = new FolderReport { Start = DateTime.Now };
-            long seenFiles = 0; var tick = Stopwatch.StartNew();
+            long seen = 0; var tick = Stopwatch.StartNew();
             Action<string, string> error = (path, msg) => { rep.Errors++; if (rep.Examples.Count < ExampleMax) rep.Examples.Add(path + " :: " + msg); };
             try
             {
@@ -92,68 +136,55 @@ namespace CleanUninstaller
                     t.ThrowIfCancellationRequested();
                     var rr = new RootResult { Path = rootPath }; rr.Total.Path = rootPath; rep.Roots.Add(rr);
                     int e0 = rep.Errors, s0 = rep.Skipped;
-                    FileSystemInfo[] items;
                     try
                     {
                         var ri = new DirectoryInfo(rootPath);
                         if (!ri.Exists) { rr.Unavailable = true; rr.Note = "폴더 없음"; continue; }
-                        if (IsLink(ri)) { rep.Skipped++; rr.Unavailable = true; rr.Note = "루트가 연결 경로(재분석 지점)라 건너뜀"; continue; }
-                        items = ri.GetFileSystemInfos();
+                        if ((ri.Attributes & FileAttributes.ReparsePoint) != 0) { rep.Skipped++; rr.Unavailable = true; rr.Note = "루트가 연결 경로(재분석 지점)라 건너뜀"; continue; }
                     }
                     catch (Exception ex) { error(rootPath, ex.Message); rr.Unavailable = true; rr.Note = "열 수 없음"; continue; }
+                    string rootErr;
+                    var items = List(rootPath, out rootErr);
+                    if (rootErr != null && items.Count == 0) { error(rootPath, rootErr); rr.Unavailable = true; rr.Note = "열 수 없음: " + rootErr; continue; }
+                    if (rootErr != null) error(rootPath, rootErr);
 
                     foreach (var item in items)
                     {
                         t.ThrowIfCancellationRequested();
-                        var top = new FolderStat { Path = item.FullName, Root = rootPath, Modified = SafeTime(item), IsFile = !(item is DirectoryInfo) };
+                        bool isDir = (item.Attr & DIR) != 0;
+                        var top = new FolderStat { Path = item.Path, Root = rootPath, Modified = item.Modified, IsFile = !isDir };
                         rr.Items.Add(top);
-                        try
+                        if ((item.Attr & LINK) != 0) { rep.Skipped++; top.Skipped = true; continue; }
+                        if (!isDir) { AddFile(item, top, null, rep); seen++; continue; }
+                        var stack = new Stack<KeyValuePair<string, FolderStat>>(); // (폴더, 소속 2단계 집계)
+                        stack.Push(new KeyValuePair<string, FolderStat>(item.Path, null));
+                        bool first = true;
+                        while (stack.Count > 0)
                         {
-                            if (IsLink(item)) { rep.Skipped++; top.Skipped = true; continue; }
-                            if (top.IsFile) { AddFile((FileInfo)item, top, null, rep, error); seenFiles++; continue; }
-                            var stack = new Stack<KeyValuePair<DirectoryInfo, FolderStat>>(); // (폴더, 소속 2단계 집계)
-                            stack.Push(new KeyValuePair<DirectoryInfo, FolderStat>((DirectoryInfo)item, null));
-                            bool first = true;
-                            while (stack.Count > 0)
+                            var node = stack.Pop();
+                            string err;
+                            var children = List(node.Key, out err);
+                            if (err != null) error(node.Key, err);
+                            foreach (var child in children)
                             {
-                                var node = stack.Pop();
-                                IEnumerable<FileSystemInfo> children;
-                                try { children = node.Key.EnumerateFileSystemInfos(); }
-                                catch (Exception ex) { error(node.Key.FullName, ex.Message); first = false; continue; }
-                                try
+                                if ((++seen & 1023) == 0)
                                 {
-                                    foreach (var child in children)
-                                    {
-                                        if ((++seenFiles & 1023) == 0)
-                                        {
-                                            t.ThrowIfCancellationRequested();
-                                            if (tick.ElapsedMilliseconds > 250) { prog.Report("폴더 분석: " + child.FullName + "  (" + seenFiles.ToString("N0") + "개 확인)"); tick.Restart(); }
-                                        }
-                                        try
-                                        {
-                                            if (IsLink(child)) { rep.Skipped++; continue; }
-                                            var dir = child as DirectoryInfo;
-                                            if (dir != null)
-                                            {
-                                                top.Dirs++;
-                                                var sub = node.Value;
-                                                if (first) { sub = new FolderStat { Path = dir.FullName, Root = rootPath, Modified = SafeTime(dir) }; top.Subs.Add(sub); }
-                                                else if (sub != null) sub.Dirs++;
-                                                stack.Push(new KeyValuePair<DirectoryInfo, FolderStat>(dir, sub));
-                                            }
-                                            else AddFile((FileInfo)child, top, node.Value, rep, error);
-                                        }
-                                        catch (OperationCanceledException) { throw; }
-                                        catch (Exception ex) { error(child.FullName, ex.Message); }
-                                    }
+                                    t.ThrowIfCancellationRequested();
+                                    if (tick.ElapsedMilliseconds > 250) { prog.Report("폴더 분석: " + child.Path + "  (" + seen.ToString("N0") + "개 확인)"); tick.Restart(); }
                                 }
-                                catch (OperationCanceledException) { throw; }
-                                catch (Exception ex) { error(node.Key.FullName, ex.Message); }
-                                first = false;
+                                if ((child.Attr & LINK) != 0) { rep.Skipped++; continue; }
+                                if ((child.Attr & DIR) != 0)
+                                {
+                                    top.Dirs++;
+                                    var sub = node.Value;
+                                    if (first) { sub = new FolderStat { Path = child.Path, Root = rootPath, Modified = child.Modified }; top.Subs.Add(sub); }
+                                    else if (sub != null) sub.Dirs++;
+                                    stack.Push(new KeyValuePair<string, FolderStat>(child.Path, sub));
+                                }
+                                else AddFile(child, top, node.Value, rep);
                             }
+                            first = false;
                         }
-                        catch (OperationCanceledException) { throw; }
-                        catch (Exception ex) { error(item.FullName, ex.Message); }
                     }
                     foreach (var i in rr.Items) { rr.Total.Bytes += i.Bytes; rr.Total.Stored += i.Stored; rr.Total.Unknown += i.Unknown; rr.Total.Files += i.Files; rr.Total.Dirs += i.Dirs + (i.IsFile || i.Skipped ? 0 : 1); }
                     rr.Items = rr.Items.OrderByDescending(x => x.Stored).ThenByDescending(x => x.Bytes).ToList();
@@ -176,17 +207,13 @@ namespace CleanUninstaller
 
         static long SortSize(LargeFile f) { return f.Stored >= 0 ? f.Stored : f.Bytes; }
 
-        static DateTime SafeTime(FileSystemInfo i) { try { return i.LastWriteTime; } catch { return DateTime.MinValue; } }
-
-        internal static long DiagStoredTicks, DiagLenTicks, DiagCalls;
-        static void AddFile(FileInfo f, FolderStat top, FolderStat sub, FolderReport rep, Action<string, string> error)
+        internal static long DiagStoredCalls, DiagFiles;
+        /// <summary>디스크 저장 크기는 압축·스파스 파일일 때만 Windows에 묻습니다(일반 파일은 그 값이 파일 길이와 같음).</summary>
+        static void AddFile(Entry f, FolderStat top, FolderStat sub, FolderReport rep)
         {
-            long len, stored;
-            long t0 = Stopwatch.GetTimestamp();
-            try { len = f.Length; } catch (Exception ex) { error(f.FullName, ex.Message); return; }
-            long t1 = Stopwatch.GetTimestamp();
-            stored = StoredBytes(f.FullName);
-            DiagLenTicks += t1 - t0; DiagStoredTicks += Stopwatch.GetTimestamp() - t1; DiagCalls++;
+            long len = f.Size, stored = len;
+            DiagFiles++;
+            if ((f.Attr & (COMPRESSED | SPARSE)) != 0) { stored = StoredBytes(Long(f.Path)); DiagStoredCalls++; }
             foreach (var s in new[] { top, sub })
             {
                 if (s == null) continue;
@@ -195,7 +222,7 @@ namespace CleanUninstaller
             }
             if (len >= LargeMin || stored >= LargeMin)
             {
-                rep.Large.Add(new LargeFile { Path = f.FullName, Bytes = len, Stored = stored, Modified = SafeTime(f) });
+                rep.Large.Add(new LargeFile { Path = f.Path, Bytes = len, Stored = stored, Modified = f.Modified });
                 if (rep.Large.Count >= LargeMax * 2) rep.Large = rep.Large.OrderByDescending(SortSize).Take(LargeMax).ToList();
             }
         }

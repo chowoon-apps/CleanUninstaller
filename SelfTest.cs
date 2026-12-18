@@ -262,6 +262,30 @@ namespace CleanUninstaller
                 }
                 ok("조회 전용 검사는 모두 선택 불가");
 
+                // N6 수동 흔적 검사: 이름만이 근거이므로 안전 판정 없이 확인 필요/정리 불가만
+                {
+                    var manual = new App { Name = TName, Publisher = TVendor + " LLC", Manual = true };
+                    var rm = Engine.Scan(manual, apps, CancellationToken.None, none, false);
+                    foreach (var h in rm.Hits) log.AppendLine("     수동 후보: " + h.Verdict + " | " + h.Kind + " | " + h.Path + " | " + h.Why);
+                    Check(rm.Hits.All(h => h.Verdict != Verdict.Safe), "수동 검사에 안전 판정이 나옴");
+                    Func<string, string, Verdict?> vm = (kind, path) => rm.Hits.Where(h => h.Kind == kind && string.Equals(h.Path, path, StringComparison.OrdinalIgnoreCase)).Select(h => (Verdict?)h.Verdict).FirstOrDefault();
+                    Check(vm("폴더", Engine.Canon(F2)) == Verdict.Confirm && vm("폴더", Engine.Canon(F1)) == Verdict.Confirm && vm("폴더", Engine.Canon(F4)) == Verdict.Confirm, "수동: 폴더 확인 필요");
+                    Check(vm("레지스트리", RegKey) == Verdict.Confirm, "수동: 레지스트리 확인 필요");
+                    var lnkHit = vm("바로가기", Lnk);
+                    Check(lnkHit == null || lnkHit == Verdict.Blocked, "수동: 대상 파일이 있는 바로가기는 정리 불가");
+
+                    string vendorDir = Engine.Canon(Path.Combine(Local, TVendor)), why;
+                    var wrong = new App { Name = TName, Publisher = TVendor + " LLC", Location = vendorDir, Manual = true };
+                    Check(Engine.JudgeFolder(vendorDir, Engine.Ctx.Build(wrong, apps), out why) == Verdict.Blocked && why.Contains("폴더 이름"), "수동: 이름이 다른 입력 경로 차단: " + why);
+                    var good = new App { Name = TName, Publisher = TVendor + " LLC", Location = Engine.Canon(F1), Manual = true };
+                    Check(Engine.Judge(new Hit { Kind = "폴더", Path = Engine.Canon(F1), Owner = good }, Engine.Ctx.Build(good, apps), out why) == Verdict.Confirm, "수동: 이름이 맞는 입력 경로는 확인 필요: " + why);
+
+                    var twin = new App { Name = TName, Key = "SelfTestTwin", Hive = Microsoft.Win32.RegistryHive.CurrentUser, View = Microsoft.Win32.RegistryView.Registry64 };
+                    var rt = Engine.Scan(manual, apps.Concat(new[] { twin }).ToList(), CancellationToken.None, none, false);
+                    Check(rt.Hits.Count > 0 && rt.Hits.All(h => !h.Allowed && h.Why.Contains("설치되어 있음")), "수동: 같은 이름 설치 시 모두 차단");
+                }
+                ok("수동 흔적 검사 판정(안전 없음·입력 경로 확인·같은 이름 설치 차단)");
+
                 var r = Engine.Scan(app, apps, CancellationToken.None, none, false);
                 foreach (var h in r.Hits) log.AppendLine("     후보: " + h.Verdict + " | " + h.Kind + " | " + h.Path + " | " + h.Why);
                 Func<string, string, Hit> find = (kind, path) => r.Hits.FirstOrDefault(h => h.Kind == kind && string.Equals(h.Path, path, StringComparison.OrdinalIgnoreCase));
@@ -322,7 +346,7 @@ namespace CleanUninstaller
         /// </summary>
         internal static void FalsePositiveSurvey(Action<string> ok, StringBuilder log, List<App> apps)
         {
-            var sw = Stopwatch.StartNew(); int scanned = 0, safe = 0, confirm = 0; var bad = new List<string>();
+            var sw = Stopwatch.StartNew(); int scanned = 0, safe = 0, confirm = 0, manualConfirm = 0, twinBlocked = 0; var bad = new List<string>();
             string win = Engine.Canon(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
             foreach (var real in apps.Where(x => !x.Protected && !x.Hidden).Take(80))
             {
@@ -339,10 +363,27 @@ namespace CleanUninstaller
                     bool otherLoc = (h.Kind == "폴더" || h.Kind == "파일") && others.Any(o => o.Location.Length > 3 && Engine.Overlap(Engine.Canon(h.Path), o.Location));
                     if (underWin || otherLoc) bad.Add(real.Name + " → " + h.Kind + " " + h.Path + (underWin ? " (Windows 폴더)" : " (다른 프로그램 폴더)"));
                 }
+                // 수동 흔적 검사 모드(이름·제작사만): 제거된 것으로 가정 → 안전 판정 없어야 함 (입력 창과 같이 이름 5글자 이상만)
+                if (Engine.Norm(real.Name).Length < 5) continue;
+                var manual = new App { Name = real.Name, Publisher = real.Publisher, Manual = true };
+                var rm = Engine.Scan(manual, others, CancellationToken.None, new Progress<string>(_ => { }), false);
+                foreach (var h in rm.Hits.Where(x => x.Allowed))
+                {
+                    manualConfirm++;
+                    log.AppendLine("     모의수동 " + h.Verdict + " | " + real.Name + " | " + h.Kind + " | " + h.Path + " | " + h.Why);
+                    if (h.Verdict == Verdict.Safe) bad.Add(real.Name + " → 수동 검사에서 안전 판정: " + h.Path);
+                    bool underWin2 = h.Path.Length > 3 && Engine.Overlap(Engine.Canon(h.Path), win);
+                    bool otherLoc2 = (h.Kind == "폴더" || h.Kind == "파일") && others.Any(o => o.Location.Length > 3 && Engine.Overlap(Engine.Canon(h.Path), o.Location));
+                    if (underWin2 || otherLoc2) bad.Add(real.Name + " → 수동 " + h.Kind + " " + h.Path + (underWin2 ? " (Windows 폴더)" : " (다른 프로그램 폴더)"));
+                }
+                // 아직 설치된 프로그램을 이름으로 수동 검사 → 모두 차단되어야 함
+                var rt = Engine.Scan(manual, apps, CancellationToken.None, new Progress<string>(_ => { }), false);
+                if (rt.Hits.Any(x => x.Allowed)) bad.Add(real.Name + " → 설치된 상태인데 수동 검사에서 정리 가능 항목: " + string.Join(", ", rt.Hits.Where(x => x.Allowed).Select(x => x.Path)));
+                else twinBlocked++;
             }
             foreach (var b in bad) log.AppendLine("     오탐: " + b);
             Check(bad.Count == 0, "오탐 " + bad.Count + "건");
-            ok("오탐 조사: 설치된 프로그램 " + scanned + "개를 제거된 것으로 가정 → 안전 " + safe + " · 확인 필요 " + confirm + "개, Windows·다른 프로그램 폴더 0건, " + (int)sw.Elapsed.TotalSeconds + "초");
+            ok("오탐 조사: 설치된 프로그램 " + scanned + "개를 제거된 것으로 가정 → 안전 " + safe + " · 확인 필요 " + confirm + "개, 수동 모드 확인 필요 " + manualConfirm + "개(안전 0), 설치된 상태 수동 검사 차단 " + twinBlocked + "개, Windows·다른 프로그램 폴더 0건, " + (int)sw.Elapsed.TotalSeconds + "초");
         }
 
         static string Hash(string file)

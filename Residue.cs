@@ -148,6 +148,7 @@ namespace CleanUninstaller
         {
             public App A; public bool Present; public List<App> Others; public List<string> Registered, Full, Short, Running;
             public string VendorKey;
+            public string Twin; // 수동 검사: 같은 이름으로 아직 설치된 프로그램
             public List<string> Exact; // 짧은 이름 포함 전체·버전 뺀 이름(등록 경로 폴더 이름 비교에만 사용)
             public HashSet<string> Dependents = new HashSet<string>(CI); // 다른 서비스가 의존하는 서비스 이름
 
@@ -160,6 +161,15 @@ namespace CleanUninstaller
                 c.VendorKey = Vendor(a.Publisher);
                 c.Exact = new[] { Norm(a.Name), Norm(BareName(a.Name)) }.Where(x => x.Length >= 2 && !Generic.Contains(x)).Distinct().ToList();
                 c.Running = running ? RunningImages() : new List<string>();
+                if (a.Manual)
+                {
+                    var mine = new HashSet<string>(c.Full.Concat(c.Exact).Where(x => x.Length >= 5));
+                    foreach (var o in c.Others)
+                    {
+                        List<string> of, os; ProductKeys(o, out of, out os);
+                        if (of.Concat(new[] { Norm(o.Name), Norm(BareName(o.Name)) }).Any(mine.Contains)) { c.Twin = o.Name; break; }
+                    }
+                }
                 try
                 {
                     using (var b = Base(RegistryHive.LocalMachine, RegistryView.Registry64))
@@ -219,6 +229,7 @@ namespace CleanUninstaller
             if (c.A.Protected) why = "조회 전용 (보호 항목 또는 수동 흔적 검사)";
             else if (c.A.Store) why = "스토어 앱은 Windows 정상 제거만 지원";
             else if (c.Present) why = "설치 등록이 아직 남아 있음 — 먼저 정상 제거한 뒤 다시 검사";
+            else if (c.Twin != null) why = "같은 이름의 프로그램이 설치되어 있음(" + c.Twin + ") — 목록에서 정상 제거하세요";
             return why != null;
         }
 
@@ -229,6 +240,9 @@ namespace CleanUninstaller
             if (!NoLink(p)) return Block(out why, "연결 경로(정션/심볼릭 링크) 포함");
             if (Overlap(p, Canon(Data))) return Block(out why, "CleanUninstaller 자체 폴더");
             bool registered = c.Registered.Any(x => CI.Equals(x, p));
+            string folderName = Norm(Path.GetFileName(p));
+            if (registered && c.A.Manual && !c.Full.Contains(folderName) && !c.Short.Contains(folderName) && !c.Exact.Contains(folderName))
+                return Block(out why, "입력한 설치 경로의 폴더 이름이 제품명과 다름");
             var root = Roots().FirstOrDefault(r => Under(p, r));
             if (root == null) { if (!registered || !OutsideFolderAllowed(p)) return Block(out why, "주요 앱 폴더 밖 (등록된 설치 경로가 아님)"); }
             else if (ProtectedPath(p)) return Block(out why, "Windows·공용·개인 폴더 보호");
@@ -330,6 +344,13 @@ namespace CleanUninstaller
         }
 
         public static Verdict Judge(Hit h, Ctx c, out string why)
+        {
+            var v = JudgeKind(h, c, out why);
+            if (c.A.Manual && v == Verdict.Safe) { why = "확인 필요(이름 기준 수동 검사): " + why.Replace("안전: ", "").Replace("제거 전 등록 경로", "입력한 설치 경로"); v = Verdict.Confirm; }
+            return v;
+        }
+
+        static Verdict JudgeKind(Hit h, Ctx c, out string why)
         {
             switch (h.Kind)
             {

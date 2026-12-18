@@ -17,7 +17,7 @@ namespace CleanUninstaller
     /// <summary>프로그램 버전과 실행 파일 위치. 포터블 프로그램이므로 지금 실행 중인 EXE 자리가 곧 설치 위치입니다.</summary>
     static class AppInfo
     {
-        public const string Version = "0.3.0";
+        public const string Version = "0.3.1";
         public const string Name = "CleanUninstaller";
         public static string Title { get { return Name + " " + Version; } }
         public static string Exe { get { return Path.GetFullPath(Application.ExecutablePath); } }

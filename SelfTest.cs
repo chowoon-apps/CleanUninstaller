@@ -21,7 +21,8 @@ namespace CleanUninstaller
         public static int Run(string report)
         {
             var log = new StringBuilder();
-            Action<string> ok = s => log.AppendLine("OK   " + s);
+            // 항목마다 보고서를 바로 저장: 시간 초과로 멈춰도 어디까지 했는지 시험 기록에 남깁니다.
+            Action<string> ok = s => { log.AppendLine("OK   " + s); try { File.WriteAllText(report, log.ToString() + "(진행 중)", Encoding.UTF8); } catch { } };
             try
             {
                 var asm = Assembly.GetExecutingAssembly().GetName();
@@ -51,12 +52,12 @@ namespace CleanUninstaller
                 FolderAnalysisTests(ok, log);
                 V060RuleTests(ok);
                 V062RuleTests(ok);
-                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); OrphanTests(ok, log, apps); V060FixtureTests(ok, log, apps); V060BatchTests(ok, log); V062FixtureTests(ok, log, apps); V062TraceTests(ok, log); BenchTests(ok, log); }
+                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); OrphanTests(ok, log, apps); V060FixtureTests(ok, log, apps); V060BatchTests(ok, log); V062FixtureTests(ok, log, apps); ok("(시작) U4 제거 중 흔적 시험"); V062TraceTests(ok, log); ok("(시작) B1 정확도 시험"); BenchTests(ok, log); }
                 else log.AppendLine("INFO 정리·복원 시험 생략 (CU_SELFTEST_FIXTURES=1 일 때만 실행)");
 
                 using (var f = new MainForm()) { var h = f.Handle; Check(f.Text == AppInfo.Title, "창 제목"); }
                 var shots = Environment.GetEnvironmentVariable("CU_SCREENS");
-                if (!string.IsNullOrEmpty(shots)) Screens(shots, ok, log);
+                if (!string.IsNullOrEmpty(shots)) { ok("(시작) 화면 캡처"); Screens(shots, ok, log); }
                 ok("메인 창 생성");
 
                 try { var store = Engine.Store(); ok("스토어 앱 조회 " + store.Count + "개 (참고용)"); }
@@ -963,6 +964,7 @@ namespace CleanUninstaller
                 string sfx = scale > 1 ? "-150" : "-100";
                 Action<System.Windows.Forms.Form, string> shot = (f, name) =>
                 {
+                    ok("(진행) 화면 " + name + sfx);
                     if (scale > 1) Ui.Emulate(f, scale);
                     f.StartPosition = System.Windows.Forms.FormStartPosition.Manual; f.Location = new System.Drawing.Point(0, 0);
                     f.Show(); Snap(f, Path.Combine(dir, name + sfx + ".png")); n++;

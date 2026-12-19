@@ -122,6 +122,7 @@ namespace CleanUninstaller
                 string dotnet = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet", "dotnet.exe");
                 if (File.Exists(dotnet)) { var st = Advisor.Signature(dotnet, out signer); Check(st == "유효" && signer.Length > 0, "서명 확인(dotnet.exe): " + st + " " + signer); log.AppendLine("INFO 서명 확인 dotnet.exe: " + st + " — " + signer); }
                 else log.AppendLine("INFO dotnet.exe 없음 — 서명 유효 시험 생략");
+                ok("(진행) U5 판단 카드 만들기");
                 var card = Advisor.Make(folder, apps, DateTime.Now);
                 Check(card.Facts.Any(x => x.Key == "디지털 서명") && card.Facts.Any(x => x.Key == "마지막 실행"), "판단 카드 근거");
                 ok("U5 판단 카드: 디지털 서명 확인(서명 없음·Microsoft 서명), 근거 표시");
@@ -149,6 +150,7 @@ namespace CleanUninstaller
                 Directory.CreateDirectory(run); string ping = Path.Combine(run, "Un_A.exe"); File.Copy(Path.Combine(Engine.Sys, "PING.EXE"), ping);
                 Directory.CreateDirectory(weak); File.WriteAllText(Path.Combine(weak, "helper.dll"), "x");
                 Directory.CreateDirectory(plain); File.WriteAllText(Path.Combine(plain, "notes.txt"), "x");
+                ok("(진행) U4 하위 프로세스 실행");
                 Engine.Tracing = trace;
                 int code;
                 try { code = Engine.RunTracked(new ProcessStartInfo(ping, "-n 3 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true }, new App { Name = "Zq9 Trace Probe" }); }
@@ -160,6 +162,7 @@ namespace CleanUninstaller
                 Check(ev(run) == "실행" && ev(pattern) == "이름" && ev(weak) == "실행 파일", "새 항목 근거: " + ev(run) + "/" + ev(pattern) + "/" + ev(weak));
                 Check(ev(before) == null && ev(plain) == null, "제거 전부터 있던 것·실행 파일 없는 새 폴더는 넣지 않음");
 
+                ok("(진행) U4 흔적 검사");
                 var owner = new App { Name = "Zq9 Trace Probe", Publisher = "Zq9" };
                 var rep = Engine.Scan(owner, Engine.Desktop(CancellationToken.None), CancellationToken.None, new Progress<string>(_ => { }), false, trace.Hits(owner));
                 Func<string, Hit> hit = p => rep.Hits.FirstOrDefault(h => string.Equals(h.Path, Engine.Canon(p), StringComparison.OrdinalIgnoreCase));
@@ -258,6 +261,7 @@ namespace CleanUninstaller
                 register(BV + "5Studiox", n5, BV + "5 Inc", Engine.Canon(l5));
                 expected.Add(Tuple.Create("폴더", Engine.Canon(r5), (Tier?)null));
 
+                ok("(진행) B1 흉내 설치 완료");
                 var before = Engine.Desktop(CancellationToken.None);
                 Func<string, App> appOf = n => before.First(a => a.Name == n);
                 var targets = new[] { n1, n2, n3, n4, n5 }.Select(appOf).ToList();
@@ -285,7 +289,9 @@ namespace CleanUninstaller
                     done.Add(Tuple.Create(a, trace));
                 }
 
+                ok("(진행) B1 흉내 제거 완료");
                 var rep = MainForm.ScanMany(done, CancellationToken.None, new Progress<string>(_ => { }));
+                ok("(진행) B1 검사 완료");
                 var tiers = Orphans.TiersFor(rep);
                 foreach (var h in rep.Hits) log.AppendLine("     B1 후보: " + h.Verdict + " | " + (tiers.ContainsKey(h) ? Tiers.Label(tiers[h]) : "") + " | " + h.Kind + " | " + h.Path + " | " + h.Why);
                 Func<string, string, Hit> find = (k, p) => rep.Hits.FirstOrDefault(h => h.Kind == k && string.Equals(h.Path, p, StringComparison.OrdinalIgnoreCase) && h.Allowed);

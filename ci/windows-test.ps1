@@ -9,7 +9,10 @@ function Start-Test($dir, $arguments, $timeoutMs) {
   $copy = Join-Path $dir 'CleanUninstaller.exe'; Copy-Item $Exe $copy -Force
   $p = Start-Process -FilePath $copy -ArgumentList $arguments -PassThru
   $null = $p.Handle
-  if (-not $p.WaitForExit($timeoutMs)) { $p.Kill(); throw "시간 초과: $arguments" }
+  if (-not $p.WaitForExit($timeoutMs)) {
+    $p.Kill(); $rep = Join-Path $dir 'report.txt'
+    if (Test-Path $rep) { Write-Host "── 시간 초과 전 보고서 ──"; Get-Content $rep -Raw -Encoding utf8 | Write-Host }
+    throw "시간 초과: $arguments" }
   return @{ Process = $p; Exe = $copy }
 }
 function Read-Report($path) { if (Test-Path $path) { Get-Content $path -Raw -Encoding utf8 } else { '(보고서 없음)' } }

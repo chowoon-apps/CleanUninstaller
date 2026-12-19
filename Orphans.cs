@@ -151,6 +151,7 @@ namespace CleanUninstaller
                 var app = new App { Name = name, Publisher = vendor, Location = Engine.Canon(stat.Path), Manual = true };
                 var c = Engine.Ctx.Build(app, apps, running, deps); deps = c.Dependents;
                 string why; var v = Engine.Judge(new Hit { Kind = "폴더", Path = app.Location, Owner = app }, c, out why);
+                if (v != Verdict.Blocked) why = "확인 필요: 지금 설치된 프로그램과 연결되지 않는 폴더(이름 기준 판정)";
                 if (v != Verdict.Blocked && vendorInstalled) { v = Verdict.Blocked; why = "같은 제작사(" + vendor + ")의 프로그램이 설치되어 있어 공용 구성요소일 수 있음 — 확실하면 [흔적 검사로 확인]으로 직접 검사"; }
                 if (v != Verdict.Blocked && stat.LastChange > DateTime.Now.AddDays(-RecentDays)) { v = Verdict.Blocked; why = "최근 " + RecentDays + "일 안에 안쪽 파일이 바뀜(" + stat.LastChange.ToString("MM-dd") + ") — 사용 중인 프로그램일 수 있음"; }
                 // R6 게임 저장 파일 경고

@@ -764,7 +764,7 @@ namespace CleanUninstaller
                 Directory.CreateDirectory(tEmpty);
                 Directory.CreateDirectory(Path.Combine(tLogs, "logs")); File.WriteAllText(Path.Combine(tLogs, "logs", "a.log"), "l");
                 Directory.CreateDirectory(tFasoo); File.WriteAllText(Path.Combine(tFasoo, "x.dat"), "x");
-                foreach (var d in made.Concat(saveDirs).Where(Directory.Exists)) Age(d, d == tLogs ? 200 : 40);
+                foreach (var d in made.Concat(saveDirs).Where(Directory.Exists)) Age(d, d == tLogs || d == tFasoo ? 200 : 40);
 
                 var gameApp = new App { Name = "CUFake Anno Zq9", Location = Engine.Canon(game), Key = "G1", Hive = Microsoft.Win32.RegistryHive.CurrentUser };
                 var game2App = new App { Name = "CUFake Custom Zq9", Location = Engine.Canon(game2), Key = "G2", Hive = Microsoft.Win32.RegistryHive.CurrentUser };

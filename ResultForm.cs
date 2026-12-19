@@ -241,7 +241,7 @@ namespace CleanUninstaller
             head.Dock = DockStyle.Top; head.Height = 58; head.Padding = new Padding(10);
             list.Dock = DockStyle.Fill; list.View = View.Details; list.CheckBoxes = true; list.FullRowSelect = true; list.HideSelection = false; list.MultiSelect = false; list.ShowItemToolTips = true;
             list.Columns.Add("날짜", 140); list.Columns.Add("항목", 60, HorizontalAlignment.Right); list.Columns.Add("크기", 90, HorizontalAlignment.Right); list.Columns.Add("상태", 90); list.Columns.Add("정리한 항목 (첫 번째)", 460);
-            list.ItemChecked += (s, e) => UpdateHead();
+            list.ItemChecked += (s, e) => { if (!loading) UpdateHead(); }
             list.DoubleClick += (s, e) => DoRestore();
 
             var panel = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink }; // 창이 좁으면 버튼이 두 줄로 내려가도 보이게
@@ -269,22 +269,26 @@ namespace CleanUninstaller
             Controls.Add(list); Controls.Add(head); Controls.Add(panel);
             CancelButton = close;
             if (dark) { BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro; list.BackColor = Color.FromArgb(30, 30, 30); list.ForeColor = Color.Gainsboro; }
-            LoadList();
+            UpdateHead();
             Ui.Fit(this, true);
+            // 목록은 창이 만들어진 뒤 채웁니다(체크 상자 목록을 창 생성 전에 채우면 생성 중 체크 알림이 항목마다 반복됨).
+            Shown += (s, e) => LoadList();
         }
+
+        bool loading;
 
         Engine.BackupInfo Current() { return list.SelectedItems.Count == 1 ? (Engine.BackupInfo)list.SelectedItems[0].Tag : null; }
 
         internal void LoadList()
         {
-            list.BeginUpdate(); list.Items.Clear();
+            loading = true; list.BeginUpdate(); list.Items.Clear();
             foreach (var b in Engine.Backups())
             {
                 var it = new ListViewItem(new[] { b.Date.ToString("yyyy-MM-dd HH:mm"), b.Count.ToString(), FolderAnalysis.Size(b.Bytes), b.State, b.First }) { Tag = b, ToolTipText = b.Dir };
                 if (b.Restored == b.Count && b.Count > 0) it.ForeColor = Color.Gray;
                 list.Items.Add(it);
             }
-            list.EndUpdate();
+            list.EndUpdate(); loading = false;
             UpdateHead();
         }
 

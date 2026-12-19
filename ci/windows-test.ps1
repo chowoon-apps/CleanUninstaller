@@ -25,6 +25,15 @@ $r = Read-Report $report
 Write-Host "자체 검사 종료 코드: $($t.Process.ExitCode)"; Write-Host $r
 if ($t.Process.ExitCode -ne 0 -or ($r.Trim() -split "`n")[-1].Trim() -ne 'PASS') { throw '자체 검사 실패' }
 
+# 화면 캡처를 시험 기록에도 남김(그림 보관소에 접근할 수 없는 환경에서 확인용). SCRN <이름> <base64 조각> 형식.
+$shots = Join-Path $env:RUNNER_TEMP 'screens'
+if (Test-Path $shots) {
+  foreach ($f in Get-ChildItem $shots -Filter *.png) {
+    $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName))
+    for ($i = 0; $i -lt $b.Length; $i += 4000) { Write-Host ("SCRN " + $f.Name + " " + $b.Substring($i, [Math]::Min(4000, $b.Length - $i))) }
+  }
+}
+
 # 2) 업데이트 교체 시험
 $d = Join-Path $env:RUNNER_TEMP 'update'; $report = Join-Path $d 'report.txt'
 $t = Start-Test $d "--self-test-update `"$report`"" 120000

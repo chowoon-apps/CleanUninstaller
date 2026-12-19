@@ -234,17 +234,19 @@ namespace CleanUninstaller
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             Text = "삭제해도 될까? — " + d.A.Name; Size = new Size(640, 470); MinimumSize = new Size(480, 360); StartPosition = FormStartPosition.CenterParent;
             Font = new Font("Segoe UI", 9);
-            var head = new Panel { Dock = DockStyle.Top, Height = 96, Padding = new Padding(12, 10, 12, 4) };
-            var dot = new Label { Text = "●", ForeColor = Advice.LevelColor(d.Level), Font = new Font("Segoe UI", 18, FontStyle.Bold), Left = 8, Top = 2, Width = 36, Height = 40 };
-            var level = new Label { Text = "결론: " + Advice.LevelText(d.Level), Font = new Font("Segoe UI", 13, FontStyle.Bold), Left = 44, Top = 8, Width = 560, Height = 32, Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top, AutoEllipsis = true };
-            var line = new Label { Text = d.Headline, Left = 14, Top = 46, Height = 46, Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top, AutoEllipsis = true };
-            line.Width = 600;
-            head.Controls.AddRange(new Control[] { dot, level, line });
+            // 위: 색 동그라미 + 결론 한 줄 / 그 아래: 설명과 이유(줄바꿈, 길면 스크롤) / 가운데: 확인한 근거 목록
+            var top = new Panel { Dock = DockStyle.Top, Height = 44, Padding = new Padding(8, 4, 12, 0) };
+            var dot = new Label { Text = "●", ForeColor = Advice.LevelColor(d.Level), Font = new Font("Segoe UI", 16, FontStyle.Bold), Dock = DockStyle.Left, Width = 34, TextAlign = ContentAlignment.MiddleCenter };
+            var level = new Label { Text = "결론: " + Advice.LevelText(d.Level), Font = new Font("Segoe UI", 13, FontStyle.Bold), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            top.Controls.Add(level); top.Controls.Add(dot);
+            var text = new TextBox { Dock = DockStyle.Top, Height = 92, Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None, ScrollBars = ScrollBars.Vertical, TabStop = false, BackColor = SystemColors.Control,
+                Text = d.Headline + (d.Reasons.Count > 0 ? "\r\n" + string.Join("\r\n", d.Reasons.Select(r => "• " + r)) : "") };
+            var textPad = new Panel { Dock = DockStyle.Top, Height = 96, Padding = new Padding(14, 2, 12, 2) };
+            text.Dock = DockStyle.Fill; textPad.Controls.Add(text);
 
             var list = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HeaderStyle = ColumnHeaderStyle.Nonclickable, ShowItemToolTips = true };
-            list.Columns.Add("확인한 것", 130); list.Columns.Add("내용", 470);
-            foreach (var r in d.Reasons) list.Items.Add(new ListViewItem(new[] { "이유", r }) { ToolTipText = r, ForeColor = r.StartsWith("주의") ? Color.Firebrick : list.ForeColor });
-            foreach (var f in d.Facts) list.Items.Add(new ListViewItem(new[] { f.Key, f.Value }) { ToolTipText = f.Value, ForeColor = Color.DimGray });
+            list.Columns.Add("확인한 것", 110); list.Columns.Add("내용", 490);
+            foreach (var f in d.Facts) list.Items.Add(new ListViewItem(new[] { f.Key, f.Value }) { ToolTipText = f.Value });
 
             var effect = new Label { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(12, 6, 12, 0), Text = "지우면: " + d.Effect, AutoEllipsis = true };
             var copied = new Label { Dock = DockStyle.Bottom, Height = 22, ForeColor = Color.SeaGreen, Padding = new Padding(12, 2, 12, 0), AutoEllipsis = true };
@@ -259,9 +261,9 @@ namespace CleanUninstaller
             var tips = new ToolTip();
             tips.SetToolTip(ai, "이름·게시자·버전·서명 등 확인한 사실을 넣은 질문을 클립보드에 복사합니다. 사용자 폴더 이름은 %USERPROFILE%로 바꿔 넣습니다.");
             tips.SetToolTip(remove, d.A.Protected || d.A.Hidden ? "보호 항목·하위 구성요소는 여기서 제거하지 않습니다" : "정밀 제거: 제거 프로그램 실행 → 남은 흔적 검사 → 골라서 백업 후 정리");
-            Controls.Add(list); Controls.Add(effect); Controls.Add(copied); Controls.Add(panel); Controls.Add(head);
+            Controls.Add(list); Controls.Add(textPad); Controls.Add(top); Controls.Add(effect); Controls.Add(copied); Controls.Add(panel);
             CancelButton = close; AcceptButton = close;
-            if (dark) { BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro; list.BackColor = Color.FromArgb(30, 30, 30); list.ForeColor = Color.Gainsboro; }
+            if (dark) { BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro; text.BackColor = BackColor; text.ForeColor = ForeColor; list.BackColor = Color.FromArgb(30, 30, 30); list.ForeColor = Color.Gainsboro; }
             Ui.Fit(this, true);
         }
     }

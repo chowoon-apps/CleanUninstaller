@@ -20,6 +20,7 @@ namespace CleanUninstaller
     {
         public static int Run(string report)
         {
+            Environment.SetEnvironmentVariable("CU_REPORT", report);
             var log = new StringBuilder();
             // 항목마다 보고서를 바로 저장: 시간 초과로 멈춰도 어디까지 했는지 시험 기록에 남깁니다.
             Action<string> ok = s => { log.AppendLine("OK   " + s); try { File.WriteAllText(report, log.ToString() + "(진행 중)", Encoding.UTF8); } catch { } };
@@ -935,6 +936,15 @@ namespace CleanUninstaller
         internal static void Screens(string dir, Action<string> ok, StringBuilder log)
         {
             Directory.CreateDirectory(dir);
+            // 화면 시험이 멈추면(90초 동안 다음 단계로 못 가면) 어느 단계인지 보고서에 남기고 끝냅니다(시험 서버가 10분 동안 기다리지 않게).
+            int len = log.Length; var watch = Stopwatch.StartNew(); bool finished = false;
+            var dog = new Thread(() => { while (!finished) { Thread.Sleep(2000); if (log.Length != len) { len = log.Length; watch.Restart(); } else if (watch.Elapsed.TotalSeconds > 90) { try { File.AppendAllText(Environment.GetEnvironmentVariable("CU_REPORT") ?? Path.Combine(dir, "stuck.txt"), "\r\nFAIL 화면 시험이 90초 동안 멈춤(마지막 단계 위 줄)\r\n", Encoding.UTF8); } catch { } Environment.Exit(3); } } }) { IsBackground = true };
+            dog.Start();
+            try { ScreensBody(dir, ok, log); } finally { finished = true; }
+        }
+
+        static void ScreensBody(string dir, Action<string> ok, StringBuilder log)
+        {
             var apps = new List<App> {
                 new App { Name = "Brave", Publisher = "Brave Software Inc", Version = "159.1.101.67", Date = "20261026", Size = 1140000, Key = "S1", LastRun = DateTime.Now.AddDays(-1), LastRunSource = "실행 기록" },
                 new App { Name = "Total War WARHAMMER III MULTi13 - ElAmigos 버전 7.2.0", Publisher = "SEGA", Version = "7.2.0", Date = "20261206", Size = 98000000, Key = "S2" },
@@ -967,8 +977,8 @@ namespace CleanUninstaller
                     ok("(진행) 화면 " + name + sfx);
                     if (scale > 1) Ui.Emulate(f, scale);
                     f.StartPosition = System.Windows.Forms.FormStartPosition.Manual; f.Location = new System.Drawing.Point(0, 0);
-                    f.Show(); Snap(f, Path.Combine(dir, name + sfx + ".png")); n++;
-                    clipCheck(f, name + sfx);
+                    f.Show(); ok("(진행) 표시됨 " + name + sfx); Snap(f, Path.Combine(dir, name + sfx + ".png")); n++;
+                    clipCheck(f, name + sfx); ok("(진행) 저장·확인 " + name + sfx);
                 };
                 using (var f = new MainForm { NoAutoLoad = true })
                 {
@@ -982,8 +992,10 @@ namespace CleanUninstaller
                 using (var f = new ResultForm(owner, rep, true, false, tiers)) { shot(f, "4-result-single"); f.Close(); }
                 using (var f = new ResultForm("주인 없는 흔적 3개 묶음 검사", rep, false, tiers, new List<string> { @"C:\X — 정리 불가: 시험" }, false)) { shot(f, "5-result-batch"); f.Close(); }
                 using (var f = new BackupForm(false)) { shot(f, "6-backups"); f.Close(); }
+                ok("(진행) 백업 창 닫음");
                 var card = Advisor.Make(apps[2], apps, DateTime.Now, new List<string>(), "유효", "Kakao Corp.", new List<string>());
-                using (var f = new AdviceForm(card, false)) { shot(f, "7-advice"); f.Close(); }
+                ok("(진행) 판단 카드 내용");
+                using (var f = new AdviceForm(card, false)) { ok("(진행) 판단 카드 창 만듦"); shot(f, "7-advice"); f.Close(); }
                 var card2 = Advisor.Make(new App { Name = "Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.44.35211", Publisher = "Microsoft Corporation", Version = "14.44.35211.0", Protected = true }, apps, DateTime.Now, new List<string>(), "유효", "Microsoft Corporation", new List<string>());
                 using (var f = new AdviceForm(card2, false)) { shot(f, "8-advice-keep"); f.Close(); }
                 var batchRep = Engine.MergeReports(new[] { rep });

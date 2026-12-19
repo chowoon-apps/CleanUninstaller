@@ -490,6 +490,7 @@ namespace CleanUninstaller
                 string oldUserPath = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User) ?? "";
                 Environment.SetEnvironmentVariable("PATH", oldUserPath + ";" + Path.Combine(pathDir, "bin"), EnvironmentVariableTarget.User);
                 pathCleanup = () => { Environment.SetEnvironmentVariable("PATH", oldUserPath, EnvironmentVariableTarget.User); try { Directory.Delete(pathDir, true); } catch { } };
+                File.SetLastWriteTime(Path.Combine(oldDir, "data.bin"), DateTime.Now.AddDays(-40));
                 Directory.SetLastWriteTime(oldDir, DateTime.Now.AddDays(-40));
                 var rep = FolderAnalysis.Analyze(CancellationToken.None, new Progress<string>(_ => { }), FolderAnalysis.DefaultRoots(), true);
                 var sw = Stopwatch.StartNew();
@@ -523,6 +524,9 @@ namespace CleanUninstaller
                 Check(bad.Count == 0, "주인 없는 흔적 오탐 " + bad.Count + "건");
                 ok("주인 없는 흔적: 빌드 서버 실제 폴더에서 후보 " + list.Count(x => x.Verdict != Verdict.Blocked) + "개(가짜 흔적 포함), 정리 불가 " + list.Count(x => x.Verdict == Verdict.Blocked) + "개, 설치 프로그램·Windows 겹침 0건, 판별 " + sw.ElapsedMilliseconds + "ms");
 
+                // R8: 실제 사용자 PC 보고서에서 발견된 오탐 유형을 가짜 폴더로 재현 — 모두 목록에서 빠지거나 정리 불가여야 함
+                RealWorldOrphanCases(ok, log, apps, local);
+
                 // 흔적 검사로 넘겼을 때(실제 정리 경로)도 같은 판정인지
                 var app = new App { Name = Path.GetFileName(oldDir), Location = Engine.Canon(oldDir), Manual = true };
                 var r = Engine.Scan(app, apps, CancellationToken.None, new Progress<string>(_ => { }), false);
@@ -537,6 +541,71 @@ namespace CleanUninstaller
                 try { Directory.Delete(freshDir, true); } catch { }
                 if (pathCleanup != null) pathCleanup();
             }
+        }
+
+        static void Age(string dir, int days)
+        {
+            var t = DateTime.Now.AddDays(-days);
+            foreach (var f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories)) File.SetLastWriteTime(f, t);
+            foreach (var d in Directory.GetDirectories(dir, "*", SearchOption.AllDirectories).OrderByDescending(x => x.Length)) Directory.SetLastWriteTime(d, t);
+            Directory.SetLastWriteTime(dir, t);
+        }
+
+        /// <summary>사용자 PC 보고서(2026-12-18)에서 찾은 오탐 유형 재현: 법인 표기 Pte., 스토어 앱, 한글 이름 프로그램, 안쪽만 최근 변경, 이름 중간의 제작사, 시스템 이름, 게임 저장 파일.</summary>
+        static void RealWorldOrphanCases(Action<string> ok, StringBuilder log, List<App> apps, string local)
+        {
+            string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string citro = Path.Combine(local, "CUFakeCitro Labs"), storeData = Path.Combine(local, "CUFakeClaude-Data"), pot = Path.Combine(roaming, "CUFakePotPlayer64"),
+                   zero = Path.Combine(local, "CUFake0install.net"), epic = Path.Combine(local, "com.cufakeepicgames.eglv2"), saves = Path.Combine(local, "CUFakeVisionsGame"), real = Path.Combine(local, "CUFakeTrulyGoneApp");
+            var dirs = new[] { citro, storeData, pot, zero, epic, saves, real };
+            try
+            {
+                foreach (var d in dirs) { Directory.CreateDirectory(d); File.WriteAllText(Path.Combine(d, "x.dat"), "x"); }
+                Directory.CreateDirectory(Path.Combine(saves, "Saved")); File.WriteAllText(Path.Combine(saves, "Saved", "slot1.sav"), "s");
+                Directory.CreateDirectory(Path.Combine(zero, "implementations"));
+                foreach (var d in dirs) Age(d, 40);
+                File.WriteAllText(Path.Combine(zero, "implementations", "new.bin"), "n"); // 안쪽 파일만 오늘 바뀜
+                Directory.SetLastWriteTime(zero, DateTime.Now.AddDays(-40));
+
+                var fake = new List<App>(apps)
+                {
+                    new App { Name = "CUFakeEgo (lite)", Publisher = "CUFakeCitro Labs Pte. Limited", Location = @"C:\Program Files\CUFakeCitro Labs\ego lite\Application", Key = "F1", Hive = Microsoft.Win32.RegistryHive.CurrentUser },
+                    new App { Name = "CUFakeClaude", Publisher = "CN=CUFakeAnthropic, O=CUFakeAnthropic PBC, C=US", Store = true, Key = "F2", Hive = Microsoft.Win32.RegistryHive.CurrentUser },
+                    new App { Name = "팟플레이어테스트-64비트", Publisher = "Kakao Corp.", Command = @"C:\Program Files\CUFakeDAUM\CUFakePotPlayer\uninstall.exe", Key = "F3", Hive = Microsoft.Win32.RegistryHive.CurrentUser },
+                    new App { Name = "CUFake Launcher Zq", Publisher = "CUFakeEpicGames, Inc.", Key = "F4", Hive = Microsoft.Win32.RegistryHive.CurrentUser },
+                };
+                var rep = FolderAnalysis.Analyze(CancellationToken.None, new Progress<string>(_ => { }), new List<string> { local, roaming }, true);
+                // shallow 분석은 안쪽 파일 날짜를 안 보므로, 최근 변경 시험용으로 해당 폴더만 전체 분석 결과로 교체
+                var deep = FolderAnalysis.Analyze(CancellationToken.None, new Progress<string>(_ => { }), new List<string> { local });
+                var z = deep.Roots[0].Items.First(x => string.Equals(x.Path, zero, StringComparison.OrdinalIgnoreCase));
+                var root = rep.Roots.First(r => string.Equals(r.Path, Engine.Canon(local), StringComparison.OrdinalIgnoreCase));
+                root.Items.RemoveAll(x => string.Equals(x.Path, zero, StringComparison.OrdinalIgnoreCase)); root.Items.Add(z);
+
+                var list = Orphans.Find(rep, fake, CancellationToken.None);
+                Func<string, Orphans.Item> find = p => list.FirstOrDefault(x => string.Equals(x.Stat.Path, p, StringComparison.OrdinalIgnoreCase));
+                foreach (var d in dirs) { var it = find(d); log.AppendLine("     재현 " + Path.GetFileName(d) + " → " + (it == null ? "목록에 없음(주인 있음)" : it.Verdict + " | " + it.Why)); }
+                Check(find(citro) == null, "법인 표기 Pte. 제작사 폴더가 주인 없음으로 나옴");
+                Check(find(storeData) == null, "스토어 앱 데이터가 주인 없음으로 나옴");
+                Check(find(pot) == null, "한글 이름 프로그램의 영문 폴더가 주인 없음으로 나옴");
+                Check(find(epic) == null, "이름 중간에 제작사가 있는 폴더가 주인 없음으로 나옴");
+                var zi = find(zero); Check(zi != null && zi.Verdict == Verdict.Blocked && zi.Why.Contains("최근"), "안쪽만 최근 바뀐 폴더가 정리 불가가 아님: " + (zi == null ? "없음" : zi.Why));
+                var si = find(saves); Check(si != null && si.Verdict == Verdict.Confirm && si.Why.Contains("저장 파일"), "게임 저장 파일 경고 없음: " + (si == null ? "없음" : si.Why));
+                var ri = find(real); Check(ri != null && ri.Verdict == Verdict.Confirm, "진짜 흔적은 확인 필요로 나와야 함");
+                foreach (var n in new[] { "Whesvc", "CrossDevice", "IsolatedStorage", "speech", "ToastNotificationManagerCompat", "Common", "Backup", "Hyper-V", "Package Cache", "My Games" })
+                    Check(Orphans.IsSystem(n), "시스템·일반 이름 제외: " + n);
+                Check(!Orphans.IsSystem("VisionsofMana") && !Orphans.IsSystem("Piriform"), "일반 프로그램 이름을 시스템으로 봄");
+                ok("실사용 보고서 오탐 유형 재현 7종 + 시스템 이름 10종 (주인 있음 4·최근 변경 차단·저장 파일 경고·진짜 흔적 확인 필요)");
+
+                string reports = Path.Combine(Path.GetTempPath(), "cu-orph-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    var txt = File.ReadAllText(FolderAnalysis.SaveReport(rep, fake, reports, list));
+                    Check(txt.Contains("주인 없는 흔적") && txt.Contains("CUFakeTrulyGoneApp") && txt.Contains("[확인 필요]"), "보고서에 주인 없는 흔적 목록");
+                }
+                finally { try { Directory.Delete(reports, true); } catch { } }
+                ok("보고서에 주인 없는 흔적 목록 포함");
+            }
+            finally { foreach (var d in dirs) try { Directory.Delete(d, true); } catch { } }
         }
 
         static string Hash(string file)

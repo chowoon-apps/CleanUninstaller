@@ -25,16 +25,20 @@ namespace CleanUninstaller
             "referenceassemblies","msbuild","modifiablewindowsapps","usoshared","usoprivate","ssh","softwaredistribution","cleanuninstaller",
             "applicationdata","desktop","documents","startmenu","templates","favorites","history","cookies","programs","history","identities",
             "windowsapps","dotnet","iconcache","fontcache","assembly","installer","winsxs","system32","servicing","wer","diagnostics","oem",
+            "isolatedstorage","toastnotificationmanagercompat","speech","comgr","whesvc","crossdevice","mygames","savedgames","propagation","appdata","localstate",
             "hyperv","onlineservices","windowsnt","commonfilesx86","dell","hp","lenovo","asus","acer","msi","samsung","lg","dolby","synaptics","elan","waves","conexant","killer","rivet"
         });
         static readonly string[] SystemPrefixes = { "microsoft", "windows", "nvidia", "intel", "amd", "realtek", "regid", "dotnet", "msedge", "edge" };
 
-        static bool IsSystem(string name)
+        /// <summary>Windows·드라이버·공용 구성요소 이름이거나, Common·Backup처럼 어느 프로그램 것인지 알 수 없는 일반 이름인지.</summary>
+        internal static bool IsSystem(string name)
         {
             if (name.StartsWith("{") || name.StartsWith(".") || name.StartsWith("$")) return true;
             string n = Engine.Norm(name);
-            return n.Length == 0 || SystemNames.Contains(n) || SystemPrefixes.Any(p => n.StartsWith(p));
+            return n.Length == 0 || SystemNames.Contains(n) || SystemPrefixes.Any(p => n.StartsWith(p)) || Engine.IsGenericName(n);
         }
+
+        static readonly Regex SaveName = new Regex(@"^(saved?|saves|savegames?|savedata|savefiles?|userdata|profiles?)$", RegexOptions.IgnoreCase);
 
         sealed class Owners
         {
@@ -88,14 +92,29 @@ namespace CleanUninstaller
         {
             var o = new Owners();
             string win = Engine.Canon(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+            Action<string, int> key = (k, min) => { if (k.Length >= min && !Engine.IsGenericName(k) && !o.Keys.Contains(k)) o.Keys.Add(k); };
             foreach (var a in apps)
             {
                 List<string> f, s; Engine.ProductKeys(a, out f, out s);
-                foreach (var k in f.Concat(s).Concat(new[] { Engine.Norm(a.Name), Engine.Norm(Engine.BareName(a.Name)) }))
-                    if (k.Length >= 4 && !o.Keys.Contains(k)) o.Keys.Add(k);
-                var v = Engine.Vendor(a.Publisher); if (v.Length >= 3) o.Vendors.Add(v);
+                foreach (var k in f.Concat(s).Concat(new[] { Engine.Norm(a.Name), Engine.Norm(Engine.BareName(a.Name)) })) key(k, 4);
+                string pub = a.Publisher ?? "";
+                if (a.Store) { var cn = Regex.Match(pub, @"(?:^|,)\s*(?:O|CN)=""?([^,""]+)"); pub = cn.Success ? cn.Groups[1].Value : ""; foreach (var part in (a.Name ?? "").Split('.')) key(Engine.Norm(part), 5); }
+                var v = Engine.Vendor(pub); if (v.Length >= 3) o.Vendors.Add(v);
                 foreach (var p in new[] { a.Location, Dir(Engine.Exe(a.Icon)), Dir(Engine.Exe(a.Command)) })
-                    if (p.Length > 3 && !Engine.Overlap(p, win)) o.Paths.Add(p);
+                    if (p.Length > 3 && !Engine.Overlap(p, win))
+                    {
+                        o.Paths.Add(p);
+                        // 설치 폴더 이름(예: DAUM\PotPlayer → potplayer). 한글 이름 프로그램도 영문 폴더와 연결됩니다.
+                        var leaf = Engine.Norm(Path.GetFileName(p));
+                        if (leaf == "application" || leaf == "bin" || leaf == "app") leaf = Engine.Norm(Path.GetFileName(Path.GetDirectoryName(p) ?? ""));
+                        if (!Regex.IsMatch(leaf, @"^(programfiles|programfilesx86|local|roaming|programs)$")) key(leaf, 4);
+                    }
+                foreach (var e in new[] { Engine.Exe(a.Icon), Engine.Exe(a.Command) })
+                {
+                    if (e.Length <= 3) continue;
+                    var b = Engine.Norm(Path.GetFileNameWithoutExtension(e));
+                    if (!Regex.IsMatch(b, @"^(unins.*|uninstall.*|setup.*|install.*|update.*|msiexec|rundll32|helper|launcher)$")) key(b, 5);
+                }
             }
             CollectRefs(o);
             return o;
@@ -109,8 +128,8 @@ namespace CleanUninstaller
             if (o.Paths.Any(p => Engine.Overlap(path, p))) return "설치된 프로그램 위치와 겹침";
             var k = o.Keys.FirstOrDefault(x => x == n || (x.Length >= 4 && n.Contains(x)) || (n.Length >= 4 && x.Contains(n)));
             if (k != null) return "설치된 프로그램 이름과 연결(" + k + ")";
-            var v = o.Vendors.FirstOrDefault(x => x.Length >= 4 && n.StartsWith(x));
-            return v != null ? "설치된 프로그램 제작사 이름으로 시작(" + v + ")" : null;
+            var v = o.Vendors.FirstOrDefault(x => (x.Length >= 5 && n.Contains(x)) || (x.Length >= 4 && n.StartsWith(x)) || (n.Length >= 5 && x.StartsWith(n)));
+            return v != null ? "설치된 프로그램 제작사 이름과 연결(" + v + ")" : null;
         }
 
         public static List<Item> Find(FolderReport rep, List<App> apps, CancellationToken t)
@@ -125,7 +144,7 @@ namespace CleanUninstaller
                 t.ThrowIfCancellationRequested();
                 if (stat.IsFile || stat.Skipped) return;
                 string name = Path.GetFileName(stat.Path), n = Engine.Norm(name);
-                if (n.Length < 5 || IsSystem(name)) return;
+                if (n.Length < 5 || IsSystem(name)) return; // 시스템·일반 이름(Common, Backup 등)은 후보로 보지 않음
                 if (OwnedBy(stat.Path, n, o) != null) return;
                 var used = o.Refs.FirstOrDefault(r => Engine.RefersTo(r.Key, stat.Path));
                 if (used.Key != null) { result.Add(new Item { Stat = stat, Vendor = vendor, Verdict = Verdict.Blocked, Why = "사용 중: " + used.Value + "이(가) 이 폴더를 가리킴" }); return; }
@@ -133,7 +152,14 @@ namespace CleanUninstaller
                 var c = Engine.Ctx.Build(app, apps, running, deps); deps = c.Dependents;
                 string why; var v = Engine.Judge(new Hit { Kind = "폴더", Path = app.Location, Owner = app }, c, out why);
                 if (v != Verdict.Blocked && vendorInstalled) { v = Verdict.Blocked; why = "같은 제작사(" + vendor + ")의 프로그램이 설치되어 있어 공용 구성요소일 수 있음 — 확실하면 [흔적 검사로 확인]으로 직접 검사"; }
-                if (v != Verdict.Blocked && stat.Modified > DateTime.Now.AddDays(-RecentDays)) { v = Verdict.Blocked; why = "최근 " + RecentDays + "일 안에 바뀜 — 사용 중인 포터블 프로그램일 수 있음"; }
+                if (v != Verdict.Blocked && stat.LastChange > DateTime.Now.AddDays(-RecentDays)) { v = Verdict.Blocked; why = "최근 " + RecentDays + "일 안에 안쪽 파일이 바뀜(" + stat.LastChange.ToString("MM-dd") + ") — 사용 중인 프로그램일 수 있음"; }
+                // R6 게임 저장 파일 경고
+                if (v != Verdict.Blocked)
+                {
+                    bool saves = SaveName.IsMatch(name) || n.Contains("save");
+                    if (!saves) try { saves = Directory.EnumerateDirectories(stat.Path).Any(d => SaveName.IsMatch(Path.GetFileName(d))); } catch { }
+                    if (saves) why += " — 주의: 게임 저장 파일(Saved·Saves 등)이 있을 수 있음";
+                }
                 result.Add(new Item { Stat = stat, Vendor = vendor, Verdict = v, Why = why });
             };
             foreach (var root in rep.Roots.Where(r => !r.Unavailable))

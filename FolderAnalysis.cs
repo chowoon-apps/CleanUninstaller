@@ -14,8 +14,9 @@ namespace CleanUninstaller
     sealed class FolderStat
     {
         public string Path, Root;
-        public DateTime Modified;
+        public DateTime Modified, Newest; // Newest: 안쪽 파일·폴더 중 가장 최근에 바뀐 시각
         public long Bytes, Stored, Unknown, Files, Dirs;
+        public DateTime LastChange { get { return Newest > Modified ? Newest : Modified; } }
         public bool Skipped, IsFile;
         public List<FolderStat> Subs = new List<FolderStat>();
     }
@@ -176,6 +177,8 @@ namespace CleanUninstaller
                                 if ((child.Attr & DIR) != 0)
                                 {
                                     top.Dirs++;
+                                    if (child.Modified > top.Newest) top.Newest = child.Modified;
+                                    if (node.Value != null && child.Modified > node.Value.Newest) node.Value.Newest = child.Modified;
                                     var sub = node.Value;
                                     if (first) { sub = new FolderStat { Path = child.Path, Root = rootPath, Modified = child.Modified }; top.Subs.Add(sub); }
                                     else if (sub != null) sub.Dirs++;
@@ -218,6 +221,7 @@ namespace CleanUninstaller
             {
                 if (s == null) continue;
                 s.Bytes += len; s.Files++;
+                if (f.Modified > s.Newest) s.Newest = f.Modified;
                 if (stored >= 0) s.Stored += stored; else s.Unknown++;
             }
             if (len >= LargeMin || stored >= LargeMin)
@@ -245,7 +249,7 @@ namespace CleanUninstaller
         }
 
         /// <summary>보고서를 TXT(UTF-8)로 저장합니다. 같은 이름이 있으면 (2), (3)…을 붙여 덮어쓰지 않습니다. 저장된 경로를 돌려줍니다.</summary>
-        public static string SaveReport(FolderReport rep, List<App> apps, string folder)
+        public static string SaveReport(FolderReport rep, List<App> apps, string folder, List<Orphans.Item> orphans = null)
         {
             Directory.CreateDirectory(folder);
             string name = "CleanUninstaller-폴더분석-" + rep.Start.ToString("yyyyMMdd-HHmmss");
@@ -271,6 +275,12 @@ namespace CleanUninstaller
             }
             L(""); L("===== 캐시·임시·로그 후보 (이름 기준 참고용 — 삭제 승인 아님) =====");
             foreach (var c in rep.Cache) L(Line(c));
+            if (orphans != null)
+            {
+                L(""); L("===== 주인 없는 흔적 (지금 설치된 프로그램과 연결되지 않는 폴더 — 이름 기준 판정, 바로 지우지 말고 흔적 검사로 확인) =====");
+                foreach (var o in orphans) L((o.Verdict == Verdict.Blocked ? "[정리 불가] " : "[확인 필요] ") + o.Stat.Path + " | 실제 " + Size(o.Stat.Bytes) + " | 마지막 변경 " + (o.Stat.LastChange == DateTime.MinValue ? "?" : o.Stat.LastChange.ToString("yyyy-MM-dd")) + " | " + o.Why);
+                if (orphans.Count == 0) L("(없음)");
+            }
             L(""); L("===== 큰 파일 (" + Size(LargeMin) + " 이상, 큰 순서 최대 " + LargeMax + "개) =====");
             foreach (var f in rep.Large) L(f.Path + " | 실제 " + Size(f.Bytes) + " | 디스크 저장(추정) " + Size(f.Stored) + " | 수정 " + f.Modified.ToString("yyyy-MM-dd HH:mm"));
             L(""); L("===== 등록된 설치 프로그램 (레지스트리 기준, 전체 목록 아님) =====");

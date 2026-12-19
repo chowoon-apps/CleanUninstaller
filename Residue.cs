@@ -25,11 +25,11 @@ namespace CleanUninstaller
         // ───────────────────────── 이름 ─────────────────────────
         static readonly HashSet<string> CorpWords = new HashSet<string>(new[] {
             "llc","inc","incorporated","corp","corporation","co","company","ltd","limited","gmbh","ag","sa","sas","srl","bv",
-            "plc","kk","oy","ab","as","pty","주식회사","유한회사" });
+            "plc","kk","oy","ab","as","pty","pte","pvt","private","sro","sarl","nv","kg","llp","lp","spa","bhd","sdn","주식회사","유한회사" });
         static readonly HashSet<string> Generic = new HashSet<string>(new[] {
             "update","updater","uninstall","uninstaller","common","commonfiles","shared","runtime","launcher","program","programs",
             "plugin","plugins","settings","config","temp","cache","data","games","tools","driver","drivers","service","services",
-            "microsoft","windows","google","software","application","applications","system","packages","installer" });
+            "microsoft","windows","google","software","application","applications","system","packages","installer","backup","backups" });
         static readonly string[] ReservedKeys = { "Microsoft", "Windows", "Classes", "Policies", "RegisteredApplications", "Clients", "Wow6432Node", "CleanUninstaller", "Intel", "AMD", "NVIDIA Corporation", "ODBC", "Khronos", "Partner" };
 
         public static bool IsGenericName(string norm) { return Generic.Contains(norm); }

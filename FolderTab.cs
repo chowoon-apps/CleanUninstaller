@@ -54,7 +54,7 @@ namespace CleanUninstaller
 
         static ListViewItem StatItem(FolderStat s, bool withRoot)
         {
-            string date = s.Modified == DateTime.MinValue ? "" : s.Modified.ToString("yyyy-MM-dd");
+            string date = s.LastChange == DateTime.MinValue ? "" : s.LastChange.ToString("yyyy-MM-dd");
             var cells = new List<string> { s.Path, s.Skipped ? "건너뜀" : FolderAnalysis.Size(s.Bytes), s.Skipped ? "" : FolderAnalysis.Size(s.Stored), s.Files.ToString("N0"), s.Dirs.ToString("N0"), date };
             var keys = new List<object> { s.Path, s.Bytes, s.Stored, s.Files, s.Dirs, s.Modified };
             if (withRoot) { cells.Add(s.Root); keys.Add(s.Root); }
@@ -81,12 +81,12 @@ namespace CleanUninstaller
             fStart.Click += async (s, e) => await AnalyzeFolders();
             fSave.Click += (s, e) => SaveFolderReport();
 
-            fTop = MakeList("최상위 항목", 380, "실제 크기", 85, "디스크 저장(추정)", 115, "파일 수", 70, "하위 폴더", 70, "수정 날짜", 80, "검사 위치", 150);
-            fSub = MakeList("2단계 폴더 (위에서 고른 항목 안)", 380, "실제 크기", 90, "디스크 저장(추정)", 120, "파일 수", 80, "하위 폴더", 75, "수정 날짜", 85);
+            fTop = MakeList("최상위 항목", 380, "실제 크기", 85, "디스크 저장(추정)", 115, "파일 수", 70, "하위 폴더", 70, "마지막 변경", 80, "검사 위치", 150);
+            fSub = MakeList("2단계 폴더 (위에서 고른 항목 안)", 380, "실제 크기", 90, "디스크 저장(추정)", 120, "파일 수", 80, "하위 폴더", 75, "마지막 변경", 85);
             fLarge = MakeList("큰 파일 (50MB 이상, 최대 200개)", 520, "실제 크기", 90, "디스크 저장(추정)", 120, "수정 날짜", 85);
-            fCache = MakeList("캐시·임시·로그 후보 (이름 기준 참고용 — 삭제 승인 아님)", 520, "실제 크기", 90, "디스크 저장(추정)", 120, "파일 수", 80, "하위 폴더", 75, "수정 날짜", 85);
+            fCache = MakeList("캐시·임시·로그 후보 (이름 기준 참고용 — 삭제 승인 아님)", 520, "실제 크기", 90, "디스크 저장(추정)", 120, "파일 수", 80, "하위 폴더", 75, "마지막 변경", 85);
             fErrors = MakeList("검사 오류 (접근 권한 등, 최대 100개 예시)", 900);
-            fOrphan = MakeList("주인 없는 흔적 — 지금 설치된 프로그램과 연결되지 않는 폴더 (오른쪽 클릭 → 흔적 검사로 확인)", 400, "실제 크기", 85, "수정 날짜", 80, "판정", 75, "이유", 330);
+            fOrphan = MakeList("주인 없는 흔적 — 지금 설치된 프로그램과 연결되지 않는 폴더 (오른쪽 클릭 → 흔적 검사로 확인)", 400, "실제 크기", 85, "마지막 변경", 80, "판정", 75, "이유", 330);
             fTop.SelectedIndexChanged += (s, e) => ShowSubs();
 
             var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = 230 };
@@ -168,7 +168,9 @@ namespace CleanUninstaller
                 {
                     var rep = FolderAnalysis.Analyze(t, p);
                     p.Report("주인 없는 흔적 판별 중");
-                    try { orphans = rep.Cancelled ? new List<Orphans.Item>() : Orphans.Find(rep, apps, t); }
+                    var owners = apps.ToList();
+                    try { p.Report("스토어 앱 목록 확인 중"); owners.AddRange(Engine.Store()); } catch (Exception ex) { Engine.Log("주인 없는 흔적: 스토어 앱 목록 실패 " + ex.Message); }
+                    try { orphans = rep.Cancelled ? new List<Orphans.Item>() : Orphans.Find(rep, owners, t); }
                     catch (OperationCanceledException) { orphans = new List<Orphans.Item>(); }
                     return rep;
                 });
@@ -178,8 +180,8 @@ namespace CleanUninstaller
             foreach (var l in new[] { fTop, fSub, fLarge, fCache, fErrors, fOrphan }) { l.BeginUpdate(); l.Items.Clear(); }
             foreach (var o in orphans)
             {
-                var it = new ListViewItem(new[] { o.Stat.Path, FolderAnalysis.Size(o.Stat.Bytes), o.Stat.Modified == DateTime.MinValue ? "" : o.Stat.Modified.ToString("yyyy-MM-dd"), o.Verdict == Verdict.Blocked ? "정리 불가" : "확인 필요", o.Why })
-                { Tag = new object[] { o.Stat.Path, o.Stat.Bytes, o.Stat.Modified, (o.Verdict == Verdict.Blocked ? "1" : "0") + (long.MaxValue - o.Stat.Bytes).ToString("D19"), o.Why }, ToolTipText = o.Why };
+                var it = new ListViewItem(new[] { o.Stat.Path, FolderAnalysis.Size(o.Stat.Bytes), o.Stat.LastChange == DateTime.MinValue ? "" : o.Stat.LastChange.ToString("yyyy-MM-dd"), o.Verdict == Verdict.Blocked ? "정리 불가" : "확인 필요", o.Why })
+                { Tag = new object[] { o.Stat.Path, o.Stat.Bytes, o.Stat.LastChange, (o.Verdict == Verdict.Blocked ? "1" : "0") + (long.MaxValue - o.Stat.Bytes).ToString("D19"), o.Why }, ToolTipText = o.Why };
                 it.ForeColor = o.Verdict == Verdict.Blocked ? Color.Gray : (dark ? Color.Orange : Color.DarkOrange);
                 fOrphan.Items.Add(it);
             }
@@ -223,7 +225,7 @@ namespace CleanUninstaller
                     folder = d.SelectedPath;
                 }
                 var apps = desktop.ToList();
-                string path = FolderAnalysis.SaveReport(folderRep, apps, folder);
+                string path = FolderAnalysis.SaveReport(folderRep, apps, folder, orphans);
                 Engine.Log("폴더 분석 보고서 저장: " + path);
                 if (MessageBox.Show(this, "보고서를 저장했습니다.\r\n" + path + "\r\n\r\n파일 이름·경로·설치 프로그램 정보가 들어 있으니 공유 전에 확인하세요.\r\n지금 열까요?", "보고서 저장", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
                     Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });

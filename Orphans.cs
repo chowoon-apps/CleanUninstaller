@@ -519,6 +519,7 @@ namespace CleanUninstaller
         {
             if (!h.Allowed || h.Verdict == Verdict.Blocked) return Tier.Blocked;
             if (h.Verdict == Verdict.Safe) return Tier.Recommend;
+            if (h.Reason == UninstallTrace.Reason) return Tier.Judge; // U4: 근거가 약한(실행 파일만 있는) 임시 폴더는 직접 판단
             if (h.Kind == "폴더")
             {
                 bool saves = SaveName.IsMatch(Path.GetFileName(h.Path) ?? "");

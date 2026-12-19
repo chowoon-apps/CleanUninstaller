@@ -16,7 +16,7 @@ namespace CleanUninstaller
     /// --self-test &lt;보고서&gt;                : 버전, 목록 조회, 잔여물 검사(가상 앱), 업데이트 정보 검사, 0.2.0 흔적 판별, 창 생성
     /// --self-test-update &lt;보고서&gt; [fail] : 실행 중 EXE 교체 → 새 버전 실행 → 시작 신호 → .old 정리 (fail이면 되돌리기 시험)
     /// </summary>
-    static class SelfTest
+    static partial class SelfTest
     {
         public static int Run(string report)
         {
@@ -50,7 +50,8 @@ namespace CleanUninstaller
                 ResidueNameTests(ok);
                 FolderAnalysisTests(ok, log);
                 V060RuleTests(ok);
-                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); OrphanTests(ok, log, apps); V060FixtureTests(ok, log, apps); V060BatchTests(ok, log); }
+                V062RuleTests(ok);
+                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); OrphanTests(ok, log, apps); V060FixtureTests(ok, log, apps); V060BatchTests(ok, log); V062FixtureTests(ok, log, apps); V062TraceTests(ok, log); BenchTests(ok, log); }
                 else log.AppendLine("INFO 정리·복원 시험 생략 (CU_SELFTEST_FIXTURES=1 일 때만 실행)");
 
                 using (var f = new MainForm()) { var h = f.Handle; Check(f.Text == AppInfo.Title, "창 제목"); }
@@ -934,9 +935,9 @@ namespace CleanUninstaller
         {
             Directory.CreateDirectory(dir);
             var apps = new List<App> {
-                new App { Name = "Brave", Publisher = "Brave Software Inc", Version = "159.1.101.67", Date = "20261026", Size = 1140000, Key = "S1" },
+                new App { Name = "Brave", Publisher = "Brave Software Inc", Version = "159.1.101.67", Date = "20261026", Size = 1140000, Key = "S1", LastRun = DateTime.Now.AddDays(-1), LastRunSource = "실행 기록" },
                 new App { Name = "Total War WARHAMMER III MULTi13 - ElAmigos 버전 7.2.0", Publisher = "SEGA", Version = "7.2.0", Date = "20261206", Size = 98000000, Key = "S2" },
-                new App { Name = "팟플레이어-64비트", Publisher = "Kakao Corp.", Version = "26.10.21.0", Date = "20261017", Size = 210000, Key = "S3" },
+                new App { Name = "팟플레이어-64비트", Publisher = "Kakao Corp.", Version = "26.10.21.0", Date = "20261017", Size = 210000, Key = "S3", LastRun = DateTime.Now.AddDays(-230), LastRunSource = "프리페치(PotPlayerMini64.exe)" },
                 new App { Name = "Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.44.35211", Publisher = "Microsoft Corporation", Version = "14.44.35211.0", Size = 20000, Key = "S4", Protected = true },
                 new App { Name = "Old Tool", Publisher = "Nobody", Version = "1.0", Date = "20250101", Key = "S5", Orphan = true } };
             Func<string, long, int, Verdict, Tier, string, string, Orphans.Item> item = (p, kb, days, v, t, why, alias) =>
@@ -979,6 +980,12 @@ namespace CleanUninstaller
                 using (var f = new ResultForm(owner, rep, true, false, tiers)) { shot(f, "4-result-single"); f.Close(); }
                 using (var f = new ResultForm("주인 없는 흔적 3개 묶음 검사", rep, false, tiers, new List<string> { @"C:\X — 정리 불가: 시험" }, false)) { shot(f, "5-result-batch"); f.Close(); }
                 using (var f = new BackupForm(false)) { shot(f, "6-backups"); f.Close(); }
+                var card = Advisor.Make(apps[2], apps, DateTime.Now, new List<string>(), "유효", "Kakao Corp.", new List<string>());
+                using (var f = new AdviceForm(card, false)) { shot(f, "7-advice"); f.Close(); }
+                var card2 = Advisor.Make(new App { Name = "Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.44.35211", Publisher = "Microsoft Corporation", Version = "14.44.35211.0", Protected = true }, apps, DateTime.Now, new List<string>(), "유효", "Microsoft Corporation", new List<string>());
+                using (var f = new AdviceForm(card2, false)) { shot(f, "8-advice-keep"); f.Close(); }
+                var batchRep = Engine.MergeReports(new[] { rep });
+                using (var f = new ResultForm("프로그램 2개 정밀 제거 완료 — 남은 흔적 (제외 1개)", batchRep, false, tiers, new List<string> { "Old Tool — 제거 종료 코드 1602(취소 또는 실패): 흔적 검사 안 함" })) { shot(f, "9-result-uninstall-many"); f.Close(); }
             }
             if (clipped.Count > 0) throw new InvalidDataException("창 밖으로 잘린 버튼: " + string.Join(" / ", clipped));
             log.AppendLine("INFO 화면 캡처 " + n + "장: " + dir);

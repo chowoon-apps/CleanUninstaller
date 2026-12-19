@@ -26,6 +26,7 @@ namespace CleanUninstaller
         readonly List<string> skipped;
         readonly bool partial;
         readonly bool tiered; // 추천 단계 표시(묶음 결과창, 0.6.1부터 제거 후 결과창도)
+        readonly bool preSafe; // U1 일괄 정밀 제거 결과(묶음): 안전 항목 미리 체크(단일 제거 후 결과창과 같게)
         bool bulk;
 
         static string Label(Verdict v) { return v == Verdict.Safe ? "안전" : v == Verdict.Confirm ? "확인 필요" : "정리 불가"; }
@@ -43,17 +44,20 @@ namespace CleanUninstaller
         public ResultForm(App a, Report r, bool after, bool dark, Dictionary<Hit, Tier> tiers) : this(a, r, after, dark, false, tiers, null, null, false) { }
 
         /// <summary>N12 묶음 결과창.</summary>
-        public ResultForm(string title, Report r, bool dark, Dictionary<Hit, Tier> tiers, List<string> skipped, bool partial) : this(null, r, false, dark, true, tiers, title, skipped, partial) { }
+        public ResultForm(string title, Report r, bool dark, Dictionary<Hit, Tier> tiers, List<string> skipped, bool partial) : this(null, r, false, dark, true, tiers, title, skipped, partial, false) { }
 
-        ResultForm(App a, Report r, bool after, bool dark, bool batch, Dictionary<Hit, Tier> tiers, string title, List<string> skipped, bool partial)
+        /// <summary>U1 일괄 정밀 제거 결과창(여러 프로그램 제거 후 남은 흔적을 한 창에, 안전 항목 미리 체크).</summary>
+        public ResultForm(string title, Report r, bool dark, Dictionary<Hit, Tier> tiers, List<string> skipped) : this(null, r, true, dark, true, tiers, title, skipped, false, true) { }
+
+        ResultForm(App a, Report r, bool after, bool dark, bool batch, Dictionary<Hit, Tier> tiers, string title, List<string> skipped, bool partial, bool preSafe = false)
         {
-            app = a; report = r; this.after = after; this.batch = batch; this.tiers = tiers; this.title = title; this.skipped = skipped ?? new List<string>(); this.partial = partial;
+            this.preSafe = preSafe; app = a; report = r; this.after = after; this.batch = batch; this.tiers = tiers; this.title = title; this.skipped = skipped ?? new List<string>(); this.partial = partial;
             tiered = batch || tiers != null;
             hits = batch
                 ? r.Hits.OrderBy(x => TierOf(x)).ThenBy(x => x.Owner == null ? "" : x.Owner.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(x => x.Kind).ThenBy(x => x.Path, StringComparer.OrdinalIgnoreCase).ToList()
                 : r.Hits.OrderBy(x => x.Verdict).ThenBy(x => x.Kind).ThenBy(x => x.Path, StringComparer.OrdinalIgnoreCase).ToList();
             try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-            Text = batch ? "여러 흔적 검사 결과" : "잔여물 검사 결과"; Size = new Size(batch ? 1100 : 1000, 600); MinimumSize = new Size(640, 400); StartPosition = FormStartPosition.CenterParent;
+            Text = preSafe ? "일괄 정밀 제거 결과" : batch ? "여러 흔적 검사 결과" : "잔여물 검사 결과"; Size = new Size(batch ? 1100 : 1000, 600); MinimumSize = new Size(640, 400); StartPosition = FormStartPosition.CenterParent;
             head = new Label { Dock = DockStyle.Top, Height = batch ? 96 : 78, Padding = new Padding(10) };
             list.Dock = DockStyle.Fill; list.View = View.Details; list.CheckBoxes = true; list.FullRowSelect = true; list.ShowItemToolTips = true;
             if (batch)
@@ -85,7 +89,7 @@ namespace CleanUninstaller
                 else it = new ListViewItem(new[] { Label(h.Verdict), h.Kind, PathText(h), why }) { Tag = h, ToolTipText = tip };
                 if (h.Verdict == Verdict.Blocked) it.ForeColor = Color.Gray;
                 else if (h.Verdict == Verdict.Confirm) it.ForeColor = dark ? Color.Orange : Color.DarkOrange;
-                it.Checked = !batch && h.Verdict == Verdict.Safe; // 단일 검사: 안전 항목 미리 체크(기존 동작). 묶음: 처음엔 체크 없음
+                it.Checked = (!batch || preSafe) && h.Verdict == Verdict.Safe && h.Allowed; // 단일 검사: 안전 항목 미리 체크(기존 동작). 묶음: 처음엔 체크 없음
                 list.Items.Add(it);
             }
             list.ItemCheck += (s, e) =>
@@ -145,7 +149,7 @@ namespace CleanUninstaller
                 int keepChosen = list.CheckedItems.Cast<ListViewItem>().Count(x => TierOf((Hit)x.Tag) == Tier.Keep);
                 head.Text = title + (partial ? " — 검사를 취소해서 일부만 검사함" : "") + "\r\n" +
                     "발견 후보 " + hits.Count + "개 (정리 추천 " + rec + " · 유지 권장 " + keep + " · 정리 불가 " + blocked + ") / 조회 오류 " + report.Errors + "개" + (report.Truncated ? " / 일부 미검사" : "") + (skipped.Count > 0 ? " / 검사 제외 " + skipped.Count + "개([상세 검사 결과])" : "") + "\r\n" +
-                    "처음엔 아무것도 선택되어 있지 않습니다. 초록(정리 추천)은 [추천 항목 모두 선택]으로 고를 수 있고, 빨강(유지 권장)은 고를 때 한 번 더 묻습니다.\r\n" +
+                    (preSafe ? "안전 항목은 미리 선택되어 있습니다. 초록(정리 추천)은" : "처음엔 아무것도 선택되어 있지 않습니다. 초록(정리 추천)은") + " [추천 항목 모두 선택]으로 고를 수 있고, 빨강(유지 권장)은 고를 때 한 번 더 묻습니다.\r\n" +
                     "선택 " + chosen + "개" + (keepChosen > 0 ? " (유지 권장 " + keepChosen + "개 포함)" : "") + " — 정리하면 모두 백업 후 옮기며 [도구 → 백업 관리]으로 되돌릴 수 있습니다.";
             }
             else

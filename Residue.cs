@@ -358,6 +358,7 @@ namespace CleanUninstaller
 
         static Verdict JudgeKind(Hit h, Ctx c, out string why)
         {
+            if (h.Reason == UninstallTrace.Reason) return JudgeTrace(h, c, out why); // U4 제거 중 생성
             switch (h.Kind)
             {
                 case "폴더": return JudgeFolder(h.Path, c, out why);
@@ -373,7 +374,10 @@ namespace CleanUninstaller
         }
 
         // ───────────────────────── 검사 ─────────────────────────
-        public static Report Scan(App a, List<App> apps, CancellationToken t, IProgress<string> prog, bool force)
+        public static Report Scan(App a, List<App> apps, CancellationToken t, IProgress<string> prog, bool force) { return Scan(a, apps, t, prog, force, null); }
+
+        /// <summary>extra: U4 제거하는 동안 새로 생긴 항목처럼 따로 찾은 후보(같은 판정·정리 규칙을 거칩니다).</summary>
+        public static Report Scan(App a, List<App> apps, CancellationToken t, IProgress<string> prog, bool force, List<Hit> extra)
         {
             var r = new Report(); var seen = new HashSet<string>(CI); var clock = Stopwatch.StartNew(); int count = 0;
             prog.Report("판정 정보 준비");
@@ -552,6 +556,7 @@ namespace CleanUninstaller
             if (force && !a.Protected && !a.Hidden && !a.Msi && !a.Store && a.Orphan && Present(a))
                 add("등록 정보", a.Key, "삭제 의심 등록 정보", a.Hive, a.View, null);
 
+            if (extra != null) foreach (var h in extra) add(h.Kind, h.Path, h.Reason, h.Hive, h.View, h.Target);
             // 판정
             prog.Report("판정");
             foreach (var h in r.Hits) { string why; h.Verdict = Judge(h, c, out why); h.Why = why; h.Allowed = h.Verdict != Verdict.Blocked; }
@@ -605,7 +610,7 @@ namespace CleanUninstaller
         /// 등록 정보가 사라진 뒤에도 하위 프로세스(설문 페이지 등)가 남아 있으면 5초 뒤 더 기다리지 않습니다.
         /// 마지막으로 등록 정보가 사라질 때까지 최대 15초 더 확인합니다.
         /// </summary>
-        static int RunTracked(ProcessStartInfo psi, App a)
+        internal static int RunTracked(ProcessStartInfo psi, App a)
         {
             IntPtr job = CreateJobObject(IntPtr.Zero, null);
             try
@@ -613,6 +618,7 @@ namespace CleanUninstaller
                 using (var p = Process.Start(psi))
                 {
                     bool tracked = job != IntPtr.Zero && AssignProcessToJobObject(job, p.Handle);
+                    if (tracked) { while (!p.WaitForExit(250)) SampleJob(job); } // U4: 제거 프로그램이 띄운 하위 프로세스 위치 기록
                     p.WaitForExit();
                     int code = p.ExitCode;
                     if (tracked)
@@ -620,6 +626,7 @@ namespace CleanUninstaller
                         var w = Stopwatch.StartNew(); double goneAt = -1;
                         while (Active(job) > 0 && w.Elapsed.TotalMinutes < 30)
                         {
+                            SampleJob(job);
                             if (!Present(a)) { if (goneAt < 0) goneAt = w.Elapsed.TotalSeconds; else if (w.Elapsed.TotalSeconds - goneAt > 5) { Log("하위 프로세스가 남았지만 등록이 사라져 대기 종료: " + a.Name); break; } }
                             Thread.Sleep(500);
                         }

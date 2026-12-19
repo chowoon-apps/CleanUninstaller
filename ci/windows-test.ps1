@@ -17,8 +17,10 @@ function Read-Report($path) { if (Test-Path $path) { Get-Content $path -Raw -Enc
 # 1) 자체 검사
 $d = Join-Path $env:RUNNER_TEMP 'selftest'; $report = Join-Path $d 'report.txt'
 $env:CU_SELFTEST_FIXTURES = '1'
+$env:CU_SCREENS = Join-Path $env:RUNNER_TEMP 'screens'   # 0.6.1 I4: 주요 화면 그림(배율 100%·150% 흉내)
 $t = Start-Test $d "--self-test `"$report`"" 600000
 $env:CU_SELFTEST_FIXTURES = $null
+$env:CU_SCREENS = $null
 $r = Read-Report $report
 Write-Host "자체 검사 종료 코드: $($t.Process.ExitCode)"; Write-Host $r
 if ($t.Process.ExitCode -ne 0 -or ($r.Trim() -split "`n")[-1].Trim() -ne 'PASS') { throw '자체 검사 실패' }

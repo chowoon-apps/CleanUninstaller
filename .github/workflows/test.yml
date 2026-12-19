@@ -27,3 +27,11 @@ jobs:
         with:
           name: CleanUninstaller-test-exe
           path: bin/Release/net48/CleanUninstaller.exe
+
+      - name: 화면 캡처 보관 (0.6.1 I4)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CleanUninstaller-screens
+          path: ${{ runner.temp }}/screens
+          if-no-files-found: ignore

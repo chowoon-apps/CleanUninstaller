@@ -852,6 +852,51 @@ namespace CleanUninstaller
             return "빈 폴더 정리 성공 " + done + "개 / 실패 " + fail + "개\r\n백업: " + dir + "\r\n" + string.Join("\r\n", details);
         }
 
+        // ───────────────────────── N4 백업 관리 ─────────────────────────
+        internal sealed class BackupInfo
+        {
+            public string Dir, Manifest, First = ""; public DateTime Date; public int Count, Restored; public long Bytes;
+            public string State { get { return Count > 0 && Restored == Count ? "모두 복원" : Restored > 0 ? "일부 복원" : "보관 중"; } }
+        }
+
+        /// <summary>BackupsV2 안의 백업 목록(최근 순). manifest.json이 없는 폴더는 백업으로 보지 않습니다.</summary>
+        public static List<BackupInfo> Backups()
+        {
+            var list = new List<BackupInfo>();
+            try
+            {
+                if (!Directory.Exists(BackupRoot)) return list;
+                foreach (var d in Directory.EnumerateDirectories(BackupRoot))
+                {
+                    try
+                    {
+                        var m = Path.Combine(d, "manifest.json");
+                        if (!File.Exists(m)) continue;
+                        var entries = new JavaScriptSerializer().Deserialize<List<Backup>>(File.ReadAllText(m)) ?? new List<Backup>();
+                        var b = new BackupInfo { Dir = d, Manifest = m, Count = entries.Count, Restored = entries.Count(e => e.State == "restored"), First = entries.Count > 0 ? entries[0].Kind + " " + entries[0].Path + (entries.Count > 1 ? " 외 " + (entries.Count - 1) + "개" : "") : "" };
+                        DateTime dt;
+                        var name = Path.GetFileName(d);
+                        b.Date = name.Length >= 15 && DateTime.TryParseExact(name.Substring(0, 15), "yyyyMMdd-HHmmss", null, System.Globalization.DateTimeStyles.None, out dt) ? dt : Directory.GetCreationTime(d);
+                        if (NoLink(d)) foreach (var f in new DirectoryInfo(d).EnumerateFiles("*", SearchOption.AllDirectories)) b.Bytes += f.Length;
+                        list.Add(b);
+                    }
+                    catch (Exception e) { Log("백업 목록: " + d + " " + e.Message); }
+                }
+            }
+            catch (Exception e) { Log("백업 목록: " + e.Message); }
+            return list.OrderByDescending(x => x.Date).ToList();
+        }
+
+        /// <summary>백업 하나를 영구 삭제합니다. BackupsV2 바로 아래의 백업 폴더(manifest.json 있음, 연결 경로 아님)만 허용합니다.</summary>
+        public static void DeleteBackup(string dir)
+        {
+            var d = Canon(dir); var root = Canon(BackupRoot);
+            if (d.Length < 4 || !CI.Equals(Canon(Path.GetDirectoryName(d)), root)) throw new Exception("백업 폴더가 아님");
+            if (!NoLink(d) || !File.Exists(Path.Combine(d, "manifest.json"))) throw new Exception("백업 기록이 없거나 연결 경로");
+            Directory.Delete(d, true);
+            Log("백업 영구 삭제: " + d);
+        }
+
         /// <summary>"빈 폴더" 복원 허용 위치: 시작 메뉴·바탕 화면, 또는 주요 6곳 안(보호 경로 제외).</summary>
         static bool EmptyDirRestoreOk(string dest)
         {

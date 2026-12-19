@@ -25,6 +25,7 @@ namespace CleanUninstaller
         readonly string title;
         readonly List<string> skipped;
         readonly bool partial;
+        readonly bool tiered; // 추천 단계 표시(묶음 결과창, 0.6.1부터 제거 후 결과창도)
         bool bulk;
 
         static string Label(Verdict v) { return v == Verdict.Safe ? "안전" : v == Verdict.Confirm ? "확인 필요" : "정리 불가"; }
@@ -38,12 +39,16 @@ namespace CleanUninstaller
 
         public ResultForm(App a, Report r, bool after, bool dark) : this(a, r, after, dark, false, null, null, null, false) { }
 
+        /// <summary>T7: 제거 후·흔적 검사 결과창에 추천 단계 표시. "안전" 항목 미리 체크는 그대로.</summary>
+        public ResultForm(App a, Report r, bool after, bool dark, Dictionary<Hit, Tier> tiers) : this(a, r, after, dark, false, tiers, null, null, false) { }
+
         /// <summary>N12 묶음 결과창.</summary>
         public ResultForm(string title, Report r, bool dark, Dictionary<Hit, Tier> tiers, List<string> skipped, bool partial) : this(null, r, false, dark, true, tiers, title, skipped, partial) { }
 
         ResultForm(App a, Report r, bool after, bool dark, bool batch, Dictionary<Hit, Tier> tiers, string title, List<string> skipped, bool partial)
         {
             app = a; report = r; this.after = after; this.batch = batch; this.tiers = tiers; this.title = title; this.skipped = skipped ?? new List<string>(); this.partial = partial;
+            tiered = batch || tiers != null;
             hits = batch
                 ? r.Hits.OrderBy(x => TierOf(x)).ThenBy(x => x.Owner == null ? "" : x.Owner.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(x => x.Kind).ThenBy(x => x.Path, StringComparer.OrdinalIgnoreCase).ToList()
                 : r.Hits.OrderBy(x => x.Verdict).ThenBy(x => x.Kind).ThenBy(x => x.Path, StringComparer.OrdinalIgnoreCase).ToList();
@@ -56,6 +61,11 @@ namespace CleanUninstaller
                 list.SmallImageList = Tiers.Images();
                 list.Columns.Add("추천", 100); list.Columns.Add("판정", 80); list.Columns.Add("대상 흔적", 150); list.Columns.Add("종류", 90); list.Columns.Add("경로", 380); list.Columns.Add("이유", 300);
             }
+            else if (tiered)
+            {
+                list.SmallImageList = Tiers.Images();
+                list.Columns.Add("추천", 100); list.Columns.Add("판정", 80); list.Columns.Add("종류", 100); list.Columns.Add("경로", 400); list.Columns.Add("이유", 300);
+            }
             else { list.Columns.Add("판정", 95); list.Columns.Add("종류", 110); list.Columns.Add("경로", 430); list.Columns.Add("이유", 330); }
             foreach (var h in hits)
             {
@@ -67,6 +77,11 @@ namespace CleanUninstaller
                     var t = TierOf(h);
                     it = new ListViewItem(new[] { Tiers.Label(t), Label(h.Verdict), h.Owner == null ? "" : h.Owner.Name, h.Kind, PathText(h), why }) { Tag = h, ToolTipText = "추천: " + Tiers.Label(t) + "\r\n" + tip, ImageIndex = (int)t };
                 }
+                else if (tiered)
+                {
+                    var t = TierOf(h);
+                    it = new ListViewItem(new[] { Tiers.Label(t), Label(h.Verdict), h.Kind, PathText(h), why }) { Tag = h, ToolTipText = "추천: " + Tiers.Label(t) + "\r\n" + tip, ImageIndex = (int)t };
+                }
                 else it = new ListViewItem(new[] { Label(h.Verdict), h.Kind, PathText(h), why }) { Tag = h, ToolTipText = tip };
                 if (h.Verdict == Verdict.Blocked) it.ForeColor = Color.Gray;
                 else if (h.Verdict == Verdict.Confirm) it.ForeColor = dark ? Color.Orange : Color.DarkOrange;
@@ -77,8 +92,8 @@ namespace CleanUninstaller
             {
                 var h = (Hit)list.Items[e.Index].Tag;
                 if (!h.Allowed) { e.NewValue = CheckState.Unchecked; return; }
-                if (batch && !bulk && e.NewValue == CheckState.Checked && e.CurrentValue != CheckState.Checked && TierOf(h) == Tier.Keep)
-                    if (MessageBox.Show(this, "유지 권장 항목입니다.\r\n" + h.Path + "\r\n\r\n이유: " + h.Why + "\r\n\r\n게임 저장 파일·보안 모듈 등 다시 필요할 수 있는 항목입니다. 그래도 선택할까요?", "유지 권장", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                if (tiered && !bulk && e.NewValue == CheckState.Checked && e.CurrentValue != CheckState.Checked && TierOf(h) == Tier.Keep)
+                    if (MessageBox.Show(this, "유지 권장 항목입니다.\r\n" + h.Path + "\r\n\r\n이유: " + h.Why + "\r\n\r\n게임 저장 파일처럼 다시 필요할 수 있는 항목입니다. 그래도 선택할까요?", "유지 권장", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                         e.NewValue = CheckState.Unchecked;
             };
             list.ItemChecked += (s, e) => UpdateHead();
@@ -99,11 +114,11 @@ namespace CleanUninstaller
             var all = new Button { Text = "전체 선택", Width = 90 };
             all.Click += (s, e) =>
             {
-                if (batch && hits.Any(h => h.Allowed && TierOf(h) == Tier.Keep) && MessageBox.Show(this, "유지 권장 항목 " + hits.Count(h => h.Allowed && TierOf(h) == Tier.Keep) + "개도 함께 선택됩니다. 계속할까요?", "전체 선택", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                if (tiered && hits.Any(h => h.Allowed && TierOf(h) == Tier.Keep) && MessageBox.Show(this, "유지 권장 항목 " + hits.Count(h => h.Allowed && TierOf(h) == Tier.Keep) + "개도 함께 선택됩니다. 계속할까요?", "전체 선택", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 bulk = true; try { foreach (ListViewItem it in list.Items) if (((Hit)it.Tag).Allowed) it.Checked = true; } finally { bulk = false; }
             };
             panel.Controls.AddRange(new Control[] { close, del, detail, none, all });
-            if (batch)
+            if (tiered)
             {
                 var rec = new Button { Text = "추천 항목 모두 선택", Width = 150, Image = list.SmallImageList.Images[(int)Tier.Recommend], TextImageRelation = TextImageRelation.ImageBeforeText };
                 rec.Click += (s, e) => { foreach (ListViewItem it in list.Items) { var h = (Hit)it.Tag; if (h.Allowed && TierOf(h) == Tier.Recommend) it.Checked = true; } };
@@ -111,8 +126,13 @@ namespace CleanUninstaller
             }
             Controls.Add(list); Controls.Add(head); Controls.Add(panel);
             CancelButton = close;
+            var tips = new ToolTip();
+            tips.SetToolTip(del, "체크한 항목을 백업한 뒤 정리합니다. [도구 → 백업 관리]에서 되돌릴 수 있습니다.");
+            tips.SetToolTip(all, "정리할 수 있는 항목을 모두 체크합니다(회색 '정리 불가'는 제외).");
+            tips.SetToolTip(detail, "검사한 범위와 검사에서 뺀 항목을 봅니다.");
             if (dark) { BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro; list.BackColor = Color.FromArgb(30, 30, 30); list.ForeColor = Color.Gainsboro; }
             UpdateHead();
+            Ui.Fit(this, true);
         }
 
         void UpdateHead()
@@ -126,13 +146,152 @@ namespace CleanUninstaller
                 head.Text = title + (partial ? " — 검사를 취소해서 일부만 검사함" : "") + "\r\n" +
                     "발견 후보 " + hits.Count + "개 (정리 추천 " + rec + " · 유지 권장 " + keep + " · 정리 불가 " + blocked + ") / 조회 오류 " + report.Errors + "개" + (report.Truncated ? " / 일부 미검사" : "") + (skipped.Count > 0 ? " / 검사 제외 " + skipped.Count + "개([상세 검사 결과])" : "") + "\r\n" +
                     "처음엔 아무것도 선택되어 있지 않습니다. 초록(정리 추천)은 [추천 항목 모두 선택]으로 고를 수 있고, 빨강(유지 권장)은 고를 때 한 번 더 묻습니다.\r\n" +
-                    "선택 " + chosen + "개" + (keepChosen > 0 ? " (유지 권장 " + keepChosen + "개 포함)" : "") + " — 정리하면 모두 백업 후 옮기며 [도구 → 백업 복원]으로 되돌릴 수 있습니다.";
+                    "선택 " + chosen + "개" + (keepChosen > 0 ? " (유지 권장 " + keepChosen + "개 포함)" : "") + " — 정리하면 모두 백업 후 옮기며 [도구 → 백업 관리]으로 되돌릴 수 있습니다.";
             }
             else
                 head.Text = app.Name + "\r\n" + (after ? "일반 제거 완료 / " : "") + "발견 후보 " + hits.Count + "개 (안전 " + safe + " · 확인 필요 " + confirm + " · 정리 불가 " + blocked + ") / 조회 오류 " + report.Errors + "개" + (report.Truncated ? " / 일부 미검사" : "") + "\r\n" +
                     (hits.Count == 0 ? "검사 범위 내 잔여물 발견 없음. 완전 제거 보장은 아닙니다." :
-                     "안전 항목은 미리 선택되어 있습니다. 주황색(확인 필요)은 이유를 보고 직접 선택하세요. 회색은 이유 열을 확인하세요. 선택 " + chosen + "개");
+                     "안전 항목은 미리 선택되어 있습니다. 주황색(확인 필요)은 이유를 보고 직접 선택하세요. 회색은 이유 열을 확인하세요." + (tiered ? " 초록 동그라미(정리 추천)는 [추천 항목 모두 선택]으로 한 번에 고를 수 있습니다." : "") + " 선택 " + chosen + "개");
             del.Enabled = chosen > 0;
+        }
+    }
+
+    /// <summary>
+    /// I1 화면 배율 대응. 프로그램이 Windows에 "배율을 직접 처리함"을 알리면(Program.Main) 글자는 배율에 맞춰 선명하게 커지고,
+    /// 픽셀로 정한 크기(버튼·패널 높이·열 너비)는 여기서 같은 비율로 키웁니다. 배율 100%에서는 아무것도 바꾸지 않습니다.
+    /// </summary>
+    static class Ui
+    {
+        internal static float Factor(Control c)
+        {
+            try { using (var g = c.CreateGraphics()) return g.DpiX / 96f; } catch { return 1f; }
+        }
+
+        /// <summary>폼 안의 컨트롤 크기·위치와 목록 열 너비를 배율만큼 키웁니다. scaleSize면 창 크기도 키웁니다(저장된 창 위치를 쓰는 메인 창은 false).</summary>
+        internal static void Fit(Form f, bool scaleSize, float factor = 0)
+        {
+            if (factor <= 0) factor = Factor(f);
+            if (factor < 1.05f) return;
+            f.AutoScaleMode = AutoScaleMode.None;
+            var k = new SizeF(factor, factor);
+            foreach (Control c in f.Controls) c.Scale(k);
+            Columns(f, factor);
+            if (!f.MinimumSize.IsEmpty) f.MinimumSize = new Size((int)(f.MinimumSize.Width * factor), (int)(f.MinimumSize.Height * factor));
+            if (scaleSize) f.ClientSize = new Size((int)(f.ClientSize.Width * factor), (int)(f.ClientSize.Height * factor));
+        }
+
+        static void Columns(Control c, float k)
+        {
+            var lv = c as ListView;
+            if (lv != null) foreach (ColumnHeader h in lv.Columns) h.Width = (int)(h.Width * k);
+            foreach (Control ch in c.Controls) Columns(ch, k);
+        }
+
+        /// <summary>시험 서버 화면 확인(I4)용: 배율 150% 화면을 흉내 냅니다(글자도 함께 키움). 사용자 화면에서는 쓰지 않습니다.</summary>
+        internal static void Emulate(Form f, float factor)
+        {
+            f.AutoScaleMode = AutoScaleMode.None;
+            f.Font = new Font(f.Font.FontFamily, f.Font.SizeInPoints * factor);
+            Fit(f, true, factor);
+        }
+    }
+
+    /// <summary>
+    /// N4 [도구 → 백업 관리]: 정리할 때 만든 백업 목록(날짜·항목 수·크기·복원 상태), 복원, 오래된 백업 영구 삭제.
+    /// 자동 삭제는 없습니다(상주 없음). 영구 삭제는 항상 확인창을 거칩니다.
+    /// </summary>
+    class BackupForm : Form
+    {
+        public string RestoreManifest;
+        readonly ListView list = new ListView();
+        readonly Label head = new Label();
+        public const int OldDays = 30;
+
+        public BackupForm(bool dark)
+        {
+            try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            Text = "백업 관리"; Size = new Size(900, 480); MinimumSize = new Size(600, 320); StartPosition = FormStartPosition.CenterParent;
+            head.Dock = DockStyle.Top; head.Height = 58; head.Padding = new Padding(10);
+            list.Dock = DockStyle.Fill; list.View = View.Details; list.CheckBoxes = true; list.FullRowSelect = true; list.HideSelection = false; list.MultiSelect = false; list.ShowItemToolTips = true;
+            list.Columns.Add("날짜", 140); list.Columns.Add("항목", 60, HorizontalAlignment.Right); list.Columns.Add("크기", 90, HorizontalAlignment.Right); list.Columns.Add("상태", 90); list.Columns.Add("정리한 항목 (첫 번째)", 460);
+            list.ItemChecked += (s, e) => UpdateHead();
+            list.DoubleClick += (s, e) => DoRestore();
+
+            var panel = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6) };
+            var close = new Button { Text = "닫기", Width = 80, DialogResult = DialogResult.Cancel };
+            var del = new Button { Text = "체크한 백업 영구 삭제", Width = 160 };
+            var old = new Button { Text = "오래된 백업 체크(" + OldDays + "일+)", Width = 160 };
+            var open = new Button { Text = "폴더 열기", Width = 90 };
+            var restore = new Button { Text = "복원", Width = 80 };
+            var other = new Button { Text = "다른 백업 파일 열기…", Width = 150 };
+            close.Click += (s, e) => Close();
+            restore.Click += (s, e) => DoRestore();
+            open.Click += (s, e) => { var b = Current(); try { System.Diagnostics.Process.Start("explorer.exe", "\"" + (b == null ? Engine.BackupRoot : b.Dir) + "\""); } catch { } };
+            old.Click += (s, e) => { foreach (ListViewItem it in list.Items) it.Checked = ((Engine.BackupInfo)it.Tag).Date < DateTime.Now.AddDays(-OldDays); };
+            del.Click += (s, e) => DoDelete();
+            other.Click += (s, e) =>
+            {
+                using (var d = new OpenFileDialog { InitialDirectory = Engine.BackupRoot, Filter = "백업 기록|manifest.json" })
+                    if (d.ShowDialog(this) == DialogResult.OK) { RestoreManifest = d.FileName; DialogResult = DialogResult.OK; Close(); }
+            };
+            panel.Controls.AddRange(new Control[] { close, del, old, open, restore, other });
+            var tips = new ToolTip();
+            tips.SetToolTip(restore, "고른 백업을 원래 위치로 되돌립니다(원래 위치가 비어 있는 항목만). 줄을 두 번 눌러도 됩니다.");
+            tips.SetToolTip(del, "체크한 백업을 영구히 지웁니다. 지운 백업은 복원할 수 없습니다.");
+            tips.SetToolTip(old, OldDays + "일이 넘은 백업을 체크합니다(지우지는 않음).");
+            Controls.Add(list); Controls.Add(head); Controls.Add(panel);
+            CancelButton = close;
+            if (dark) { BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro; list.BackColor = Color.FromArgb(30, 30, 30); list.ForeColor = Color.Gainsboro; }
+            LoadList();
+            Ui.Fit(this, true);
+        }
+
+        Engine.BackupInfo Current() { return list.SelectedItems.Count == 1 ? (Engine.BackupInfo)list.SelectedItems[0].Tag : null; }
+
+        internal void LoadList()
+        {
+            list.BeginUpdate(); list.Items.Clear();
+            foreach (var b in Engine.Backups())
+            {
+                var it = new ListViewItem(new[] { b.Date.ToString("yyyy-MM-dd HH:mm"), b.Count.ToString(), FolderAnalysis.Size(b.Bytes), b.State, b.First }) { Tag = b, ToolTipText = b.Dir };
+                if (b.Restored == b.Count && b.Count > 0) it.ForeColor = Color.Gray;
+                list.Items.Add(it);
+            }
+            list.EndUpdate();
+            UpdateHead();
+        }
+
+        void UpdateHead()
+        {
+            var all = list.Items.Cast<ListViewItem>().Select(x => (Engine.BackupInfo)x.Tag).ToList();
+            var chk = list.CheckedItems.Cast<ListViewItem>().Select(x => (Engine.BackupInfo)x.Tag).ToList();
+            var olds = all.Where(b => b.Date < DateTime.Now.AddDays(-OldDays)).ToList();
+            head.Text = "백업 " + all.Count + "개 · 합계 " + FolderAnalysis.Size(all.Sum(b => b.Bytes)) + " · " + OldDays + "일 넘은 백업 " + olds.Count + "개(" + FolderAnalysis.Size(olds.Sum(b => b.Bytes)) + ")\r\n" +
+                "정리한 파일은 지우지 않고 이 백업으로 옮겨 둡니다. 되돌릴 일이 없으면 오래된 백업을 영구 삭제해 공간을 확보하세요." + (chk.Count > 0 ? "  체크 " + chk.Count + "개(" + FolderAnalysis.Size(chk.Sum(b => b.Bytes)) + ")" : "");
+        }
+
+        void DoRestore()
+        {
+            var b = Current();
+            if (b == null) { MessageBox.Show(this, "복원할 백업 한 줄을 고르세요."); return; }
+            if (b.Count > 0 && b.Restored == b.Count) { MessageBox.Show(this, "이 백업은 이미 모두 복원했습니다."); return; }
+            RestoreManifest = b.Manifest; DialogResult = DialogResult.OK; Close();
+        }
+
+        void DoDelete()
+        {
+            var chk = list.CheckedItems.Cast<ListViewItem>().Select(x => (Engine.BackupInfo)x.Tag).ToList();
+            if (chk.Count == 0) { MessageBox.Show(this, "영구 삭제할 백업을 체크하세요. [오래된 백업 체크]로 한 번에 고를 수 있습니다."); return; }
+            int notRestored = chk.Count(b => b.Restored < b.Count);
+            if (MessageBox.Show(this, "백업 " + chk.Count + "개(" + FolderAnalysis.Size(chk.Sum(b => b.Bytes)) + ")를 영구 삭제할까요?\r\n" +
+                (notRestored > 0 ? "그중 " + notRestored + "개는 아직 복원하지 않은 백업입니다. 삭제하면 그 안의 파일·설정은 되돌릴 수 없습니다.\r\n" : "모두 이미 복원한 백업입니다.\r\n") +
+                "이 작업은 되돌릴 수 없습니다.", "백업 영구 삭제", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            int ok = 0; var fails = new List<string>();
+            Cursor = Cursors.WaitCursor;
+            try { foreach (var b in chk) try { Engine.DeleteBackup(b.Dir); ok++; } catch (Exception ex) { fails.Add(b.Dir + " — " + ex.Message); } }
+            finally { Cursor = Cursors.Default; }
+            LoadList();
+            MessageBox.Show(this, "영구 삭제 " + ok + "개" + (fails.Count > 0 ? " / 실패 " + fails.Count + "개\r\n" + string.Join("\r\n", fails.Take(5)) : ""));
         }
     }
 }

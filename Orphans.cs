@@ -430,7 +430,11 @@ namespace CleanUninstaller
             return v != null ? "설치된 프로그램 제작사 이름과 연결(" + v + ")" : null;
         }
 
-        static bool KeyMatch(string n, string x) { return x == n || (x.Length >= 5 && n.Contains(x)) || (n.Length >= 5 && x.Contains(n)); }
+        /// <summary>T4: 같거나, 한쪽이 다른 쪽의 앞부분·뒷부분일 때만 연결. 이름 "중간"에만 들어 있으면 연결로 보지 않음(Origin ↔ Divinity Original Sin 2 오탐).</summary>
+        internal static bool KeyMatch(string n, string x)
+        {
+            return x == n || (x.Length >= 5 && (n.StartsWith(x) || n.EndsWith(x))) || (n.Length >= 5 && (x.StartsWith(n) || x.EndsWith(n)));
+        }
 
         /// <summary>폴더 이름과 연결되는 포터블 프로그램. 실행 파일이 남아 있는 것을 먼저 고릅니다.</summary>
         static Portable PortableFor(string n, Owners o)
@@ -439,10 +443,14 @@ namespace CleanUninstaller
             return m.FirstOrDefault(p => p.Alive) ?? m.OrderByDescending(p => p.LastRun).FirstOrDefault();
         }
 
-        // ───────────────────────── N14 추천 단계 ─────────────────────────
-        static readonly Regex DrmName = new Regex("fasoo|markany|nprotect");
+        // ───────────────────────── N14 추천 단계 (0.6.1 T1~T5) ─────────────────────────
         static readonly Regex CacheDir = new Regex(@"^(cache|caches|.*cache|codecache|log|logs|temp|tmp|crashpad|crashdumps|crashreports|dumps)$");
         static readonly Regex CacheExt = new Regex(@"\.(log|tmp|temp|dmp|mdmp|etl)$|\.log\.\d+$", RegexOptions.IgnoreCase);
+        /// <summary>T3 사용자 파일: 문서·한글·PDF·압축·영상·음악·포토샵·게임 저장. 사진은 500KB 이상만(프로그램 아이콘·작은 그림 제외).</summary>
+        static readonly Regex UserExt = new Regex(@"\.(doc|docx|xls|xlsx|ppt|pptx|hwp|hwpx|pdf|zip|7z|rar|mp4|mkv|avi|mp3|wav|flac|psd|sav|save|sl2)$", RegexOptions.IgnoreCase);
+        static readonly Regex PhotoExt = new Regex(@"\.(jpg|jpeg|png)$", RegexOptions.IgnoreCase);
+        public const long PhotoMin = 500 * 1024;
+        public const int UnusedDays = 90;
 
         /// <summary>캐시·로그·임시 파일인지(후보 폴더 기준 상대 경로). 경로 중 한 단계라도 캐시·로그·임시 폴더이거나, 확장자가 로그·임시·덤프.</summary>
         internal static bool IsCacheFile(string relative)
@@ -452,37 +460,84 @@ namespace CleanUninstaller
             return CacheExt.IsMatch(parts[parts.Length - 1]);
         }
 
+        /// <summary>사용자 파일인지(T3). 사진은 크기가 500KB 이상일 때만.</summary>
+        internal static bool IsUserFile(string name, long bytes)
+        {
+            return UserExt.IsMatch(name) || (PhotoExt.IsMatch(name) && bytes >= PhotoMin);
+        }
+
         internal enum Content { Empty, CacheOnly, Other, Unknown }
 
-        /// <summary>폴더 안 파일 종류. 파일이 많거나(5,000개) 오래 걸리면(3초) 또는 읽기 오류가 나면 Unknown.</summary>
-        internal static Content Contents(string dir)
+        /// <summary>폴더 안 파일 종류와 사용자 파일 수. 파일이 많거나(5,000개) 오래 걸리면(3초) 또는 읽기 오류가 나면 Unknown.</summary>
+        internal static Content Contents(string dir, out int userFiles)
         {
+            userFiles = 0;
             try
             {
-                var clock = Stopwatch.StartNew(); int count = 0;
-                foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+                var clock = Stopwatch.StartNew(); int count = 0; bool other = false;
+                foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories))
                 {
                     if (++count > 5000 || clock.ElapsedMilliseconds > 3000) return Content.Unknown;
-                    if (!IsCacheFile(f.Substring(dir.Length).TrimStart('\\'))) return Content.Other;
+                    if (IsUserFile(f.Name, f.Length)) userFiles++;
+                    if (!other && !IsCacheFile(f.FullName.Substring(dir.Length).TrimStart('\\', '/'))) other = true;
                 }
-                return count == 0 ? Content.Empty : Content.CacheOnly;
+                return count == 0 ? Content.Empty : other ? Content.Other : Content.CacheOnly;
             }
             catch { return Content.Unknown; }
         }
+        internal static Content Contents(string dir) { int u; return Contents(dir, out u); }
 
-        /// <summary>추천 단계와 그 이유 문구. 정리 불가 → 유지 권장(게임 저장·보안 모듈) → 정리 추천(빈 폴더, 6개월 넘은 캐시·로그·임시만) → 직접 판단.</summary>
-        internal static Tier TierOf(Verdict v, string path, string norm, DateTime lastChange, bool saves, bool keep, out string note)
+        /// <summary>
+        /// 추천 단계와 그 이유 문구(0.6.1). "이미 지운 프로그램의 흔적은 정리 쪽으로, 진짜 필요해 보이는 것만 남김".
+        /// 정리 불가 → 유지 권장(게임 저장만) → 정리 추천(빈 폴더 / 사용자 파일 없이 [6개월+ 캐시만 | 90일+ 변경 없음 | 예전 실행 파일이 없어짐]) → 직접 판단.
+        /// </summary>
+        internal static Tier TierOf(Verdict v, string path, string norm, DateTime lastChange, bool saves, bool keep, out string note, bool exeGone = false)
         {
             note = "";
             if (v == Verdict.Blocked) return Tier.Blocked;
             if (keep) return Tier.Keep;
             if (saves) return Tier.Keep; // 이유 문구는 R6 경고("게임 저장 파일…")가 이미 붙어 있음
-            if (DrmName.IsMatch(norm)) { note = "문서 보안·DRM·보안 모듈일 수 있음(회사·은행 프로그램이 다시 쓰는 경우가 많음)"; return Tier.Keep; }
-            var c = Contents(path);
+            int user; var c = Contents(path, out user);
             if (c == Content.Empty) { note = "빈 폴더(파일 없음)"; return Tier.Recommend; }
-            if (c == Content.CacheOnly && lastChange != DateTime.MinValue && lastChange < DateTime.Now.AddDays(-OldDays)) { note = "6개월 넘게 바뀌지 않았고 캐시·로그·임시 파일만 있음"; return Tier.Recommend; }
-            if (c == Content.Unknown) note = "파일이 많거나 읽을 수 없어 내용 확인 못 함";
+            if (c == Content.Unknown) { note = "파일이 많거나 읽을 수 없어 내용 확인 못 함"; return Tier.Judge; }
+            if (user > 0) { note = "사용자 파일 " + user + "개(문서·사진·압축·영상 등)가 있음 — 열어서 확인"; return Tier.Judge; }
+            bool known = lastChange != DateTime.MinValue;
+            const string again = " — 지운 프로그램의 남은 설정·로그, 필요하면 프로그램을 다시 설치할 때 새로 만들어짐";
+            if (c == Content.CacheOnly && known && lastChange < DateTime.Now.AddDays(-OldDays)) { note = "6개월 넘게 바뀌지 않았고 캐시·로그·임시 파일만 있음"; return Tier.Recommend; }
+            if (known && lastChange < DateTime.Now.AddDays(-UnusedDays)) { note = UnusedDays + "일 넘게 바뀌지 않음" + again; return Tier.Recommend; }
+            if (exeGone) { note = "예전 실행 파일이 없어짐" + again; return Tier.Recommend; }
+            note = "최근 " + UnusedDays + "일 안에 바뀜 — 아직 쓰는 프로그램일 수 있음";
             return Tier.Judge;
+        }
+
+        /// <summary>
+        /// T7: 흔적 검사 결과(단일 프로그램 제거 후 등) 한 줄의 추천 단계. 정리 불가 → 정리 불가, 안전 → 정리 추천,
+        /// 확인 필요 폴더는 게임 저장 → 유지 권장, 사용자 파일 → 직접 판단, 그 밖 → 정리 추천(제거한 프로그램의 흔적),
+        /// 대상 파일이 없는 바로가기 → 정리 추천, 나머지(레지스트리·파일·서비스·등록 정보) → 직접 판단.
+        /// </summary>
+        internal static Tier ForHit(Hit h)
+        {
+            if (!h.Allowed || h.Verdict == Verdict.Blocked) return Tier.Blocked;
+            if (h.Verdict == Verdict.Safe) return Tier.Recommend;
+            if (h.Kind == "폴더")
+            {
+                bool saves = SaveName.IsMatch(Path.GetFileName(h.Path) ?? "");
+                if (!saves) try { saves = Directory.EnumerateDirectories(h.Path).Any(d => SaveName.IsMatch(Path.GetFileName(d))); } catch { }
+                if (saves) return Tier.Keep;
+                int user; var c = Contents(h.Path, out user);
+                if (c == Content.Unknown || user > 0) return Tier.Judge;
+                return Tier.Recommend;
+            }
+            if (h.Kind == "바로가기" && h.Target.Length > 3 && Engine.State(Engine.Canon(h.Target)) == "없음") return Tier.Recommend;
+            return Tier.Judge;
+        }
+
+        /// <summary>검사 결과 전체의 추천 단계(바깥 스레드에서 계산 — 폴더 내용을 읽으므로 화면 스레드에서 부르지 않음).</summary>
+        internal static Dictionary<Hit, Tier> TiersFor(Report r)
+        {
+            var map = new Dictionary<Hit, Tier>();
+            foreach (var h in r.Hits) map[h] = ForHit(h);
+            return map;
         }
 
         // ───────────────────────── 찾기 ─────────────────────────
@@ -524,7 +579,7 @@ namespace CleanUninstaller
                     if (saves) why += " — 주의: 게임 저장 파일(Saved·Saves 등)이 있을 수 있음";
                     if (port != null) why += " — 예전 실행 위치 " + port.Exe + " (파일 없음" + (port.LastRun > DateTime.MinValue ? ", 마지막 실행 " + port.LastRun.ToString("yyyy-MM-dd") : "") + ")";
                 }
-                string note; var tier = TierOf(v, stat.Path, n, stat.LastChange, saves, false, out note);
+                string note; var tier = TierOf(v, stat.Path, n, stat.LastChange, saves, false, out note, port != null && !port.Alive);
                 if (note.Length > 0 && !why.Contains(note)) why += " — " + Tiers.Label(tier) + ": " + note;
                 result.Add(new Item { Stat = stat, Vendor = vendor, Verdict = v, Why = why, Tier = tier, Alias = alias == null ? "" : alias.Program });
             };

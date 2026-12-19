@@ -54,6 +54,8 @@ namespace CleanUninstaller
                 else log.AppendLine("INFO 정리·복원 시험 생략 (CU_SELFTEST_FIXTURES=1 일 때만 실행)");
 
                 using (var f = new MainForm()) { var h = f.Handle; Check(f.Text == AppInfo.Title, "창 제목"); }
+                var shots = Environment.GetEnvironmentVariable("CU_SCREENS");
+                if (!string.IsNullOrEmpty(shots)) Screens(shots, ok, log);
                 ok("메인 창 생성");
 
                 try { var store = Engine.Store(); ok("스토어 앱 조회 " + store.Count + "개 (참고용)"); }
@@ -669,15 +671,35 @@ namespace CleanUninstaller
                 DateTime old = DateTime.Now.AddDays(-200), mid = DateTime.Now.AddDays(-40); string note;
                 Check(Orphans.TierOf(Verdict.Confirm, empty, "emptytool", mid, false, false, out note) == Tier.Recommend && note.Contains("빈 폴더"), "빈 폴더 → 정리 추천");
                 Check(Orphans.TierOf(Verdict.Confirm, logs, "oldlogs", old, false, false, out note) == Tier.Recommend && note.Contains("6개월"), "6개월 넘은 로그만 → 정리 추천");
-                Check(Orphans.TierOf(Verdict.Confirm, mix, "mixedtool", old, false, false, out note) == Tier.Judge, "설정 파일 섞임 → 직접 판단");
+                Check(Orphans.TierOf(Verdict.Confirm, mix, "mixedtool", old, false, false, out note) == Tier.Recommend && note.Contains("90일"), "0.6.1 T1: 90일 넘게 안 바뀐 설정 폴더 → 정리 추천: " + note);
+                Check(Orphans.TierOf(Verdict.Confirm, mix, "mixedtool", mid, false, false, out note) == Tier.Judge, "최근 90일 안에 바뀐 설정 폴더 → 직접 판단");
+                Check(Orphans.TierOf(Verdict.Confirm, mix, "mixedtool", mid, false, false, out note, true) == Tier.Recommend && note.Contains("실행 파일"), "0.6.1 T1: 예전 실행 파일이 없어진 프로그램 → 정리 추천");
                 Check(Orphans.TierOf(Verdict.Confirm, young, "younglogs", mid, false, false, out note) == Tier.Judge, "6개월 안 된 로그 → 직접 판단");
-                Check(Orphans.TierOf(Verdict.Confirm, drm, "fasooagent", old, false, false, out note) == Tier.Keep, "보안 모듈 이름 → 유지 권장");
+                Check(Orphans.TierOf(Verdict.Confirm, drm, "fasooagent", old, false, false, out note) == Tier.Recommend, "0.6.1 T2: 보안 모듈 이름만으로 유지 권장하지 않음(오래됨 → 정리 추천)");
+                string docs = mk("DocsTool"); File.WriteAllText(Path.Combine(docs, "report.pdf"), "p"); File.WriteAllText(Path.Combine(docs, "a.ini"), "x");
+                Check(Orphans.TierOf(Verdict.Confirm, docs, "docstool", old, false, false, out note, true) == Tier.Judge && note.Contains("사용자 파일 1개"), "0.6.1 T3: 사용자 파일(PDF)이 있으면 직접 판단: " + note);
+                string pics = mk("PicsTool"); File.WriteAllBytes(Path.Combine(pics, "icon.png"), new byte[1000]);
+                Check(Orphans.TierOf(Verdict.Confirm, pics, "picstool", old, false, false, out note) == Tier.Recommend, "작은 그림(아이콘)은 사용자 파일로 보지 않음");
+                File.WriteAllBytes(Path.Combine(pics, "photo.jpg"), new byte[Orphans.PhotoMin + 1]);
+                Check(Orphans.TierOf(Verdict.Confirm, pics, "picstool", old, false, false, out note) == Tier.Judge, "500KB 넘는 사진은 사용자 파일");
+                // T7 결과창 한 줄 추천 단계
+                Directory.CreateDirectory(Path.Combine(drm, "Saved"));
+                Check(Orphans.ForHit(new Hit { Kind = "폴더", Path = drm, Verdict = Verdict.Confirm, Allowed = true }) == Tier.Keep, "결과창: 게임 저장 폴더 → 유지 권장");
+                Check(Orphans.ForHit(new Hit { Kind = "폴더", Path = empty, Verdict = Verdict.Confirm, Allowed = true }) == Tier.Recommend, "결과창: 제거한 프로그램의 폴더 → 정리 추천");
+                Check(Orphans.ForHit(new Hit { Kind = "폴더", Path = docs, Verdict = Verdict.Confirm, Allowed = true }) == Tier.Judge, "결과창: 사용자 파일 있는 폴더 → 직접 판단");
+                Check(Orphans.ForHit(new Hit { Kind = "레지스트리", Path = @"SOFTWARE\X", Verdict = Verdict.Safe, Allowed = true }) == Tier.Recommend, "결과창: 안전 → 정리 추천");
+                Check(Orphans.ForHit(new Hit { Kind = "레지스트리", Path = @"SOFTWARE\X", Verdict = Verdict.Confirm, Allowed = true }) == Tier.Judge, "결과창: 확인 필요 레지스트리 → 직접 판단");
+                Check(Orphans.ForHit(new Hit { Kind = "폴더", Path = empty, Verdict = Verdict.Blocked, Allowed = false }) == Tier.Blocked, "결과창: 정리 불가");
                 Check(Orphans.TierOf(Verdict.Confirm, logs, "oldlogs", old, true, false, out note) == Tier.Keep, "게임 저장 → 유지 권장");
                 Check(Orphans.TierOf(Verdict.Blocked, empty, "emptytool", old, false, false, out note) == Tier.Blocked, "정리 불가 → 정리 불가");
                 Check(Orphans.TierOf(Verdict.Confirm, Path.Combine(tmp, "NoSuchDir"), "nosuchdir", old, false, false, out note) == Tier.Judge, "읽을 수 없는 폴더 → 직접 판단(추천 아님)");
             }
             finally { try { Directory.Delete(tmp, true); } catch { } }
-            ok("N14 추천 단계: 빈 폴더·오래된 로그 → 정리 추천, 설정 섞임·최근 로그 → 직접 판단, 저장·보안 모듈 → 유지 권장, 읽기 실패는 추천 안 함");
+            ok("N14·0.6.1 추천 단계: 빈 폴더·오래된 로그·90일+·실행 파일 없어짐 → 정리 추천, 최근 변경·사용자 파일 → 직접 판단, 게임 저장 → 유지 권장(보안 이름 규칙 없음), 결과창 한 줄 판정");
+            // T4 포터블 이름 연결
+            Check(!Orphans.KeyMatch("origin", "divinityoriginalsin2"), "T4: 이름 중간에만 있으면 연결 안 함(Origin ↔ Divinity Original Sin 2)");
+            Check(Orphans.KeyMatch("qtscrcpy", "scrcpy") && Orphans.KeyMatch("mumuvmm", "mumuvmmheadless") && Orphans.KeyMatch("smartcontroldata", "smartcontrol") && Orphans.KeyMatch("audiorelay", "audiorelay"), "T4: 같거나 앞·뒤가 같으면 연결");
+            ok("T4 포터블 이름 연결: 앞·뒤 일치만 인정(Origin 오탐 재현)");
         }
 
         static void SetUserAssist(string exe, DateTime last, bool remove)
@@ -785,9 +807,9 @@ namespace CleanUninstaller
                 var te = find(list, tEmpty); var tl = find(list, tLogs); var tf = find(list, tFasoo);
                 Check(te != null && te.Tier == Tier.Recommend, "빈 폴더 → 정리 추천: " + (te == null ? "없음" : te.Tier + " " + te.Why));
                 Check(tl != null && tl.Tier == Tier.Recommend, "6개월 넘은 로그만 → 정리 추천: " + (tl == null ? "없음" : tl.Tier + " " + tl.Why));
-                Check(tf != null && tf.Tier == Tier.Keep, "보안 모듈 이름 → 유지 권장: " + (tf == null ? "없음" : tf.Tier + " " + tf.Why));
+                Check(tf != null && tf.Tier == Tier.Recommend, "0.6.1: 보안 모듈 이름만으로 유지 권장하지 않음(지운 프로그램 흔적 → 정리 추천): " + (tf == null ? "없음" : tf.Tier + " " + tf.Why));
                 Check(list.All(x => x.Verdict != Verdict.Safe) && list.Where(x => x.Verdict == Verdict.Blocked).All(x => x.Tier == Tier.Blocked), "추천 단계와 판정 일관성");
-                ok("N14 추천 단계: 실제 폴더에서 정리 추천·유지 권장, 정리 불가 일관성 (판별 " + sw.ElapsedMilliseconds + "ms)");
+                ok("N14 추천 단계: 실제 폴더에서 정리 추천·유지 권장, 보안 이름 폴더도 정리 추천(0.6.1), 정리 불가 일관성 (판별 " + sw.ElapsedMilliseconds + "ms)");
                 // 보고서: 제외 절, 개인 정보 줄 없음
                 string reports = Path.Combine(Path.GetTempPath(), "cu-060-" + Guid.NewGuid().ToString("N"));
                 try
@@ -803,7 +825,7 @@ namespace CleanUninstaller
                 File.Delete(exe1);
                 var list2 = Orphans.Find(rep, new List<App>(apps) { gameApp, game2App, steamApp }, CancellationToken.None);
                 if (!nemuExisted) { var n2 = find(list2, nemu); Check(n2 != null && n2.Alias.Contains("MuMu"), "원래 프로그램이 없으면 이름 표는 표시만: " + (n2 == null ? "없음" : n2.Alias)); }
-                var p1 = find(list2, set1); Check(p1 != null && p1.Verdict == Verdict.Confirm && p1.Why.Contains("파일 없음"), "포터블 실행 파일이 없어지면 후보 + 예전 실행 위치: " + (p1 == null ? "없음" : p1.Why));
+                var p1 = find(list2, set1); Check(p1 != null && p1.Verdict == Verdict.Confirm && p1.Why.Contains("파일 없음") && p1.Tier == Tier.Recommend, "포터블 실행 파일이 없어지면 후보 + 예전 실행 위치 + 정리 추천: " + (p1 == null ? "없음" : p1.Tier + " " + p1.Why));
                 ok("원래 프로그램 미설치 시 이름 표는 표시만, 지운 포터블 프로그램의 설정 폴더는 다시 후보(예전 실행 위치 표시)");
             }
             finally
@@ -863,6 +885,16 @@ namespace CleanUninstaller
                 Check(File.Exists(Path.Combine(product, "data.bin")) && File.Exists(Path.Combine(two, "data.bin")), "묶음 정리 복원: " + s2);
                 ok("복원: 빈 제작사 폴더(하위 빈 폴더 포함) → 묶음 정리 항목 순서로 원래 위치 복원");
 
+                // N4 백업 관리: 목록·복원 상태·영구 삭제·보호
+                var infos = Engine.Backups();
+                var b1 = infos.FirstOrDefault(x => string.Equals(Engine.Canon(x.Manifest), Engine.Canon(manifest1), StringComparison.OrdinalIgnoreCase));
+                Check(b1 != null && b1.Count == 2 && b1.State == "모두 복원" && b1.Bytes > 0 && b1.Date > DateTime.Now.AddHours(-1), "백업 목록: 항목 수·복원 상태·크기·날짜 " + (b1 == null ? "없음" : b1.Count + " " + b1.State + " " + b1.Bytes));
+                ThrowsAny(() => Engine.DeleteBackup(Environment.GetFolderPath(Environment.SpecialFolder.Windows)), "백업 폴더가 아닌 곳 영구 삭제 거부");
+                ThrowsAny(() => Engine.DeleteBackup(Engine.BackupRoot), "백업 최상위 폴더 영구 삭제 거부");
+                Engine.DeleteBackup(Path.GetDirectoryName(manifest1)); Engine.DeleteBackup(Path.GetDirectoryName(manifest2));
+                Check(!Directory.Exists(Path.GetDirectoryName(manifest1)) && !Engine.Backups().Any(x => string.Equals(Engine.Canon(x.Manifest), Engine.Canon(manifest1), StringComparison.OrdinalIgnoreCase)), "백업 영구 삭제");
+                ok("N4 백업 관리: 목록(항목 수·크기·복원 상태), 영구 삭제, 백업 폴더 밖·최상위 삭제 거부");
+
                 // 파일이 있는 제작사 폴더, 주요 위치 바로 아래가 아닌 폴더는 대상이 아님
                 File.WriteAllText(Path.Combine(vendor, "keep.txt"), "k");
                 var keepHit = new Hit { Kind = "폴더", Path = Engine.Canon(Path.Combine(vendor, "GoneZq9")) };
@@ -873,6 +905,80 @@ namespace CleanUninstaller
             {
                 foreach (var d in new[] { vendor, two }) try { if (Directory.Exists(d)) Directory.Delete(d, true); } catch { }
             }
+        }
+
+        static void ThrowsAny(Action a, string what)
+        {
+            try { a(); } catch (Exception) { return; }
+            throw new Exception("검사 실패(거부되어야 함): " + what);
+        }
+
+        // ───────────────────────── I4 화면 자동 확인 ─────────────────────────
+        static void Pump() { for (int i = 0; i < 6; i++) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(60); } }
+
+        static void Snap(System.Windows.Forms.Form f, string path)
+        {
+            Pump();
+            using (var b = new System.Drawing.Bitmap(f.Width, f.Height))
+            {
+                f.DrawToBitmap(b, new System.Drawing.Rectangle(0, 0, f.Width, f.Height));
+                b.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+
+        /// <summary>
+        /// 시험 서버에서 주요 화면을 그림 파일로 저장합니다(배율 100%, 150% 흉내). 글자 잘림·겹침을 릴리스 전에 사람이 확인하는 용도입니다.
+        /// 시험 자료만 쓰고 아무것도 지우지 않습니다. CU_SCREENS 환경 변수가 있을 때만 실행합니다.
+        /// </summary>
+        internal static void Screens(string dir, Action<string> ok, StringBuilder log)
+        {
+            Directory.CreateDirectory(dir);
+            var apps = new List<App> {
+                new App { Name = "Brave", Publisher = "Brave Software Inc", Version = "159.1.101.67", Date = "20261026", Size = 1140000, Key = "S1" },
+                new App { Name = "Total War WARHAMMER III MULTi13 - ElAmigos 버전 7.2.0", Publisher = "SEGA", Version = "7.2.0", Date = "20261206", Size = 98000000, Key = "S2" },
+                new App { Name = "팟플레이어-64비트", Publisher = "Kakao Corp.", Version = "26.10.21.0", Date = "20261017", Size = 210000, Key = "S3" },
+                new App { Name = "Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.44.35211", Publisher = "Microsoft Corporation", Version = "14.44.35211.0", Size = 20000, Key = "S4", Protected = true },
+                new App { Name = "Old Tool", Publisher = "Nobody", Version = "1.0", Date = "20250101", Key = "S5", Orphan = true } };
+            Func<string, long, int, Verdict, Tier, string, string, Orphans.Item> item = (p, kb, days, v, t, why, alias) =>
+                new Orphans.Item { Stat = new FolderStat { Path = p, Bytes = kb * 1024, Modified = DateTime.Now.AddDays(-days) }, Verdict = v, Tier = t, Why = why, Alias = alias };
+            var items = new List<Orphans.Item> {
+                item(@"C:\Users\Woon\AppData\Local\AudioRelay", 199, 225, Verdict.Confirm, Tier.Recommend, "확인 필요: 지금 설치된 프로그램과 연결되지 않는 폴더(이름 기준 판정) — 정리 추천: 90일 넘게 바뀌지 않음 — 지운 프로그램의 남은 설정·로그", ""),
+                item(@"C:\ProgramData\Piriform", 3400, 270, Verdict.Confirm, Tier.Recommend, "확인 필요: 지금 설치된 프로그램과 연결되지 않는 폴더 — 정리 추천: 6개월 넘게 바뀌지 않았고 캐시·로그·임시 파일만 있음", "CCleaner"),
+                item(@"C:\Users\Woon\AppData\Local\EBWebView", 131000, 40, Verdict.Confirm, Tier.Judge, "확인 필요: 지금 설치된 프로그램과 연결되지 않는 폴더 — 직접 판단: 최근 90일 안에 바뀜", ""),
+                item(@"C:\Users\Woon\AppData\Local\VisionsofMana", 7100, 380, Verdict.Confirm, Tier.Keep, "확인 필요 — 주의: 게임 저장 파일(Saved·Saves 등)이 있을 수 있음", ""),
+                item(@"C:\Users\Woon\AppData\Local\0install.net", 778000, 0, Verdict.Blocked, Tier.Blocked, "실행 중인 프로세스: DeepL.exe", "") };
+            var rep = new Report();
+            var owner = new App { Name = "Total War WARHAMMER III" };
+            rep.Hits.Add(new Hit { Kind = "폴더", Path = @"C:\Games\Total War WARHAMMER III", Verdict = Verdict.Safe, Allowed = true, Why = "안전: 제거 전 등록 경로, 제품명 일치, 설치 등록 없음", Reason = "등록 경로", Owner = owner });
+            rep.Hits.Add(new Hit { Kind = "폴더", Path = @"C:\Users\Woon\AppData\Roaming\The Creative Assembly\Warhammer3", Verdict = Verdict.Confirm, Allowed = true, Why = "확인 필요: 제작사\\제품 폴더 — 사용자 데이터 폴더(설정·저장 파일이 있을 수 있음)", Reason = "이름 일치", Owner = owner });
+            rep.Hits.Add(new Hit { Kind = "레지스트리", Path = @"SOFTWARE\SEGA\Total War WARHAMMER III", Hive = Microsoft.Win32.RegistryHive.CurrentUser, Verdict = Verdict.Safe, Allowed = true, Why = "안전: 제작사\\제품 키, 설치 등록 없음", Reason = "이름 일치", Owner = owner });
+            rep.Hits.Add(new Hit { Kind = "바로가기", Path = @"C:\Users\Woon\Desktop\Total War WARHAMMER III.lnk", Verdict = Verdict.Blocked, Allowed = false, Why = "대상 파일이 있음 — 다른 프로그램일 수 있음", Reason = "이름 일치", Owner = owner });
+            var tiers = new Dictionary<Hit, Tier> { { rep.Hits[0], Tier.Recommend }, { rep.Hits[1], Tier.Keep }, { rep.Hits[2], Tier.Recommend }, { rep.Hits[3], Tier.Blocked } };
+            int n = 0;
+            foreach (var scale in new[] { 1f, 1.5f })
+            {
+                string sfx = scale > 1 ? "-150" : "-100";
+                Action<System.Windows.Forms.Form, string> shot = (f, name) =>
+                {
+                    if (scale > 1) Ui.Emulate(f, scale);
+                    f.StartPosition = System.Windows.Forms.FormStartPosition.Manual; f.Location = new System.Drawing.Point(0, 0);
+                    f.Show(); Snap(f, Path.Combine(dir, name + sfx + ".png")); n++;
+                };
+                using (var f = new MainForm { NoAutoLoad = true })
+                {
+                    shot(f, "1-main-programs");
+                    f.ShotData(apps, items);
+                    Snap(f, Path.Combine(dir, "1-main-programs" + sfx + ".png"));
+                    f.ShowTab(1); Snap(f, Path.Combine(dir, "2-main-orphans" + sfx + ".png")); n++;
+                    f.ShowTab(2); Snap(f, Path.Combine(dir, "3-main-folders" + sfx + ".png")); n++;
+                    f.Close();
+                }
+                using (var f = new ResultForm(owner, rep, true, false, tiers)) { shot(f, "4-result-single"); f.Close(); }
+                using (var f = new ResultForm("주인 없는 흔적 3개 묶음 검사", rep, false, tiers, new List<string> { @"C:\X — 정리 불가: 시험" }, false)) { shot(f, "5-result-batch"); f.Close(); }
+                using (var f = new BackupForm(false)) { shot(f, "6-backups"); f.Close(); }
+            }
+            log.AppendLine("INFO 화면 캡처 " + n + "장: " + dir);
+            ok("I4 화면 자동 확인: 주요 화면 " + n + "장 저장(배율 100%·150% 흉내)");
         }
 
         static string Hash(string file)

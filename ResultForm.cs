@@ -241,7 +241,7 @@ namespace CleanUninstaller
             head.Dock = DockStyle.Top; head.Height = 58; head.Padding = new Padding(10);
             list.Dock = DockStyle.Fill; list.View = View.Details; list.CheckBoxes = true; list.FullRowSelect = true; list.HideSelection = false; list.MultiSelect = false; list.ShowItemToolTips = true;
             list.Columns.Add("날짜", 140); list.Columns.Add("항목", 60, HorizontalAlignment.Right); list.Columns.Add("크기", 90, HorizontalAlignment.Right); list.Columns.Add("상태", 90); list.Columns.Add("정리한 항목 (첫 번째)", 460);
-            list.ItemChecked += (s, e) => { if (!loading) UpdateHead(); }
+            list.ItemChecked += (s, e) => { if (!loading) UpdateHead(); };
             list.DoubleClick += (s, e) => DoRestore();
 
             var panel = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink }; // 창이 좁으면 버튼이 두 줄로 내려가도 보이게

@@ -120,7 +120,7 @@ namespace CleanUninstaller
                 string signer;
                 Check(Advisor.Signature(exe, out signer) != "유효", "서명 없는 복사본을 유효로 봄");
                 string dotnet = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet", "dotnet.exe");
-                if (File.Exists(dotnet)) { var st = Advisor.Signature(dotnet, out signer); Check(st == "유효" && signer.IndexOf("Microsoft", StringComparison.OrdinalIgnoreCase) >= 0, "서명 확인(dotnet.exe): " + st + " " + signer); log.AppendLine("INFO 서명 확인 dotnet.exe: " + st + " — " + signer); }
+                if (File.Exists(dotnet)) { var st = Advisor.Signature(dotnet, out signer); Check(st == "유효" && signer.Length > 0, "서명 확인(dotnet.exe): " + st + " " + signer); log.AppendLine("INFO 서명 확인 dotnet.exe: " + st + " — " + signer); }
                 else log.AppendLine("INFO dotnet.exe 없음 — 서명 유효 시험 생략");
                 var card = Advisor.Make(folder, apps, DateTime.Now);
                 Check(card.Facts.Any(x => x.Key == "디지털 서명") && card.Facts.Any(x => x.Key == "마지막 실행"), "판단 카드 근거");

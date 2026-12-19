@@ -98,7 +98,7 @@ namespace CleanUninstaller
             };
             list.ItemChecked += (s, e) => UpdateHead();
 
-            var panel = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6) };
+            var panel = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink }; // 창이 좁으면 버튼이 두 줄로 내려가도 보이게
             var close = new Button { Text = "닫기", Width = 85, DialogResult = DialogResult.Cancel };
             del = new Button { Text = "선택 항목 정리", Width = 130 };
             del.Click += (s, e) =>
@@ -187,6 +187,29 @@ namespace CleanUninstaller
             foreach (Control ch in c.Controls) Columns(ch, k);
         }
 
+        /// <summary>창 안에 다 보이지 않는(잘리거나 밖으로 나간) 버튼 이름. 화면 시험(I4)에서 0개여야 합니다.</summary>
+        internal static List<string> Clipped(Form f)
+        {
+            var r = new List<string>();
+            Action<Control> walk = null;
+            walk = c =>
+            {
+                foreach (Control ch in c.Controls)
+                {
+                    if (!ch.Visible) continue;
+                    if (ch is Button)
+                    {
+                        var b = f.RectangleToClient(ch.RectangleToScreen(ch.ClientRectangle));
+                        var p = ch.Parent == f ? f.ClientRectangle : f.RectangleToClient(ch.Parent.RectangleToScreen(ch.Parent.ClientRectangle));
+                        if (!f.ClientRectangle.Contains(b) || !p.Contains(b)) r.Add(ch.Text);
+                    }
+                    walk(ch);
+                }
+            };
+            walk(f);
+            return r;
+        }
+
         /// <summary>시험 서버 화면 확인(I4)용: 배율 150% 화면을 흉내 냅니다(글자도 함께 키움). 사용자 화면에서는 쓰지 않습니다.</summary>
         internal static void Emulate(Form f, float factor)
         {
@@ -217,7 +240,7 @@ namespace CleanUninstaller
             list.ItemChecked += (s, e) => UpdateHead();
             list.DoubleClick += (s, e) => DoRestore();
 
-            var panel = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6) };
+            var panel = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink }; // 창이 좁으면 버튼이 두 줄로 내려가도 보이게
             var close = new Button { Text = "닫기", Width = 80, DialogResult = DialogResult.Cancel };
             var del = new Button { Text = "체크한 백업 영구 삭제", Width = 160 };
             var old = new Button { Text = "오래된 백업 체크(" + OldDays + "일+)", Width = 160 };

@@ -955,6 +955,8 @@ namespace CleanUninstaller
             rep.Hits.Add(new Hit { Kind = "바로가기", Path = @"C:\Users\Woon\Desktop\Total War WARHAMMER III.lnk", Verdict = Verdict.Blocked, Allowed = false, Why = "대상 파일이 있음 — 다른 프로그램일 수 있음", Reason = "이름 일치", Owner = owner });
             var tiers = new Dictionary<Hit, Tier> { { rep.Hits[0], Tier.Recommend }, { rep.Hits[1], Tier.Keep }, { rep.Hits[2], Tier.Recommend }, { rep.Hits[3], Tier.Blocked } };
             int n = 0;
+            var clipped = new List<string>();
+            Action<System.Windows.Forms.Form, string> clipCheck = (f, name) => { System.Windows.Forms.Application.DoEvents(); foreach (var b in Ui.Clipped(f)) clipped.Add(name + ": " + b); };
             foreach (var scale in new[] { 1f, 1.5f })
             {
                 string sfx = scale > 1 ? "-150" : "-100";
@@ -963,22 +965,24 @@ namespace CleanUninstaller
                     if (scale > 1) Ui.Emulate(f, scale);
                     f.StartPosition = System.Windows.Forms.FormStartPosition.Manual; f.Location = new System.Drawing.Point(0, 0);
                     f.Show(); Snap(f, Path.Combine(dir, name + sfx + ".png")); n++;
+                    clipCheck(f, name + sfx);
                 };
                 using (var f = new MainForm { NoAutoLoad = true })
                 {
                     shot(f, "1-main-programs");
                     f.ShotData(apps, items);
                     Snap(f, Path.Combine(dir, "1-main-programs" + sfx + ".png"));
-                    f.ShowTab(1); Snap(f, Path.Combine(dir, "2-main-orphans" + sfx + ".png")); n++;
-                    f.ShowTab(2); Snap(f, Path.Combine(dir, "3-main-folders" + sfx + ".png")); n++;
+                    f.ShowTab(1); Snap(f, Path.Combine(dir, "2-main-orphans" + sfx + ".png")); n++; clipCheck(f, "2-main-orphans" + sfx);
+                    f.ShowTab(2); Snap(f, Path.Combine(dir, "3-main-folders" + sfx + ".png")); n++; clipCheck(f, "3-main-folders" + sfx);
                     f.Close();
                 }
                 using (var f = new ResultForm(owner, rep, true, false, tiers)) { shot(f, "4-result-single"); f.Close(); }
                 using (var f = new ResultForm("주인 없는 흔적 3개 묶음 검사", rep, false, tiers, new List<string> { @"C:\X — 정리 불가: 시험" }, false)) { shot(f, "5-result-batch"); f.Close(); }
                 using (var f = new BackupForm(false)) { shot(f, "6-backups"); f.Close(); }
             }
+            if (clipped.Count > 0) throw new InvalidDataException("창 밖으로 잘린 버튼: " + string.Join(" / ", clipped));
             log.AppendLine("INFO 화면 캡처 " + n + "장: " + dir);
-            ok("I4 화면 자동 확인: 주요 화면 " + n + "장 저장(배율 100%·150% 흉내)");
+            ok("I4 화면 자동 확인: 주요 화면 " + n + "장 저장(배율 100%·150% 흉내), 잘린 버튼 0개");
         }
 
         static string Hash(string file)

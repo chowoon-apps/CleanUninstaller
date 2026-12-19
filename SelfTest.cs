@@ -49,7 +49,8 @@ namespace CleanUninstaller
                 LeftoverTests(ok);
                 ResidueNameTests(ok);
                 FolderAnalysisTests(ok, log);
-                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); OrphanTests(ok, log, apps); }
+                V060RuleTests(ok);
+                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); OrphanTests(ok, log, apps); V060FixtureTests(ok, log, apps); V060BatchTests(ok, log); }
                 else log.AppendLine("INFO 정리·복원 시험 생략 (CU_SELFTEST_FIXTURES=1 일 때만 실행)");
 
                 using (var f = new MainForm()) { var h = f.Handle; Check(f.Text == AppInfo.Title, "창 제목"); }
@@ -606,6 +607,272 @@ namespace CleanUninstaller
                 ok("보고서에 주인 없는 흔적 목록 포함");
             }
             finally { foreach (var d in dirs) try { Directory.Delete(d, true); } catch { } }
+        }
+
+        // ───────────────────────── 0.6.0 시험 ─────────────────────────
+
+        /// <summary>0.6.0 규칙 시험(파일 시스템은 임시 폴더만 사용). 리눅스 로컬 시험과 Windows 자체 검사 양쪽에서 실행합니다.</summary>
+        internal static void V060RuleTests(Action<string> ok)
+        {
+            // N12 결과 합치기: 같은 항목은 더 엄격한 판정, 정리 가능한 폴더 안의 항목은 "상위 폴더 정리에 포함됨"
+            var ownerA = new App { Name = "흔적A" }; var ownerB = new App { Name = "흔적B" };
+            var a1 = new Hit { Kind = "폴더", Path = @"C:\X\Shared", Verdict = Verdict.Confirm, Allowed = true, Why = "확인 필요", Owner = ownerA };
+            var b1 = new Hit { Kind = "폴더", Path = @"C:\X\Shared", Verdict = Verdict.Blocked, Allowed = false, Why = "다른 프로그램이 사용 중", Owner = ownerB };
+            var a2 = new Hit { Kind = "폴더", Path = @"C:\X\Gone", Verdict = Verdict.Confirm, Allowed = true, Why = "확인 필요", Owner = ownerA };
+            var b2 = new Hit { Kind = "파일", Path = @"C:\X\Gone\u.exe", Verdict = Verdict.Confirm, Allowed = true, Why = "확인 필요", Owner = ownerB };
+            var r1 = new Report(); r1.Hits.Add(a1); r1.Hits.Add(a2); r1.Errors = 1;
+            var r2 = new Report(); r2.Hits.Add(b1); r2.Hits.Add(b2); r2.Truncated = true;
+            var m = Engine.MergeReports(new[] { r1, r2 });
+            Check(m.Hits.Count == 3, "합친 결과 수 " + m.Hits.Count);
+            var shared = m.Hits.Single(h => h.Path == @"C:\X\Shared");
+            Check(shared.Verdict == Verdict.Blocked && !shared.Allowed && shared.Why.Contains("다른 프로그램"), "같은 항목은 엄격한 판정: " + shared.Verdict + " " + shared.Why);
+            var inner = m.Hits.Single(h => h.Path == @"C:\X\Gone\u.exe");
+            Check(!inner.Allowed && inner.Why.Contains("상위 폴더"), "정리 가능한 폴더 안 항목은 따로 선택 안 함");
+            Check(m.Errors == 1 && m.Truncated, "오류 수·한도 합치기");
+            ok("N12 결과 합치기: 같은 항목은 더 엄격한 판정, 상위 폴더 포함 규칙, 오류·한도 합산");
+
+            // N13 upc_r2.ini: SavePath·SaveExtension만 읽음
+            string sp, se;
+            Orphans.ParseUpc("[Settings]\r\nUsername =someone\r\nEmail = a@b.c\r\nUserId = 1234\r\nSaveType = 0\r\nSavePath =\r\nSaveExtension = .save\r\n[DLC]\r\n4557\r\n", out sp, out se);
+            Check(sp == "" && se == ".save", "upc_r2.ini 기본 위치: [" + sp + "] [" + se + "]");
+            Orphans.ParseUpc("SavePath = \"D:\\Saves\\Anno\"\nSaveExtension=.sav", out sp, out se);
+            Check(sp == @"D:\Saves\Anno" && se == ".sav", "upc_r2.ini SavePath 지정: " + sp);
+            Check(Orphans.KnownUbisoft.ContainsKey("4553") && Orphans.KnownUbisoft["4553"] == "anno1800.exe", "확인된 번호표 4553 = Anno1800.exe");
+            Check(Orphans.SaveRoots.ContainsKey(Engine.Norm("Goldberg UplayEmu Saves")) && Orphans.SaveRoots.ContainsKey(Engine.Norm("Goldberg SteamEmu Saves")), "세이브 루트 이름");
+            ok("N13 Ubisoft 에뮬레이터 설정: SavePath·SaveExtension만 읽기, 번호표 4553, 세이브 루트 이름");
+
+            // N14a 원래 프로그램 이름 표
+            foreach (var pair in new[] { new[] { "Piriform", "CCleaner" }, new[] { "BSXCache", "BlueStacks" }, new[] { "NemuServer", "MuMu" }, new[] { "UnrealEngineLauncher", "Epic Games Launcher" } })
+            {
+                var al = Orphans.AliasOf(Engine.Norm(pair[0]));
+                Check(al != null && al.Program.Contains(pair[1]), "이름 표 " + pair[0]);
+            }
+            Check(Orphans.AliasOf(Engine.Norm("CUFakeNothingZq9")) == null, "이름 표에 없는 폴더");
+            ok("N14a 원래 프로그램 이름 표 4개");
+
+            // N8 UserAssist 이름 풀기
+            Check(Orphans.Rot13(Orphans.Rot13(@"D:\Tools\QtScrcpy\QtScrcpy.exe")) == @"D:\Tools\QtScrcpy\QtScrcpy.exe" && Orphans.Rot13("P:\\Gbbyf\\N.rkr") == "C:\\Tools\\A.exe", "ROT13");
+            ok("N8 실행 기록(UserAssist) 이름 풀기");
+
+            // N14 캐시·로그·임시 판단과 추천 단계(임시 폴더)
+            Check(Orphans.IsCacheFile(@"logs\a.txt") && Orphans.IsCacheFile(@"x\GPUCache\data_1") && Orphans.IsCacheFile("run.log") && Orphans.IsCacheFile("run.log.3") && Orphans.IsCacheFile(@"Code Cache\js\x"), "캐시·로그 파일 판단");
+            Check(!Orphans.IsCacheFile("settings.ini") && !Orphans.IsCacheFile(@"profile\data.db") && !Orphans.IsCacheFile("slot1.sav"), "설정·저장 파일은 캐시 아님");
+            string tmp = Path.Combine(Path.GetTempPath(), "cu060-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Func<string, string> mk = n => { var d = Path.Combine(tmp, n); Directory.CreateDirectory(d); return d; };
+                string empty = mk("EmptyTool"), logs = mk("OldLogs"), mix = mk("MixedTool"), young = mk("YoungLogs"), drm = mk("FasooAgent");
+                Directory.CreateDirectory(Path.Combine(empty, "sub"));
+                Directory.CreateDirectory(Path.Combine(logs, "logs")); File.WriteAllText(Path.Combine(logs, "logs", "a.txt"), "l"); File.WriteAllText(Path.Combine(logs, "crash.dmp"), "d");
+                File.WriteAllText(Path.Combine(mix, "a.log"), "l"); File.WriteAllText(Path.Combine(mix, "settings.ini"), "s");
+                File.WriteAllText(Path.Combine(young, "a.log"), "l"); File.WriteAllText(Path.Combine(drm, "x.dat"), "x");
+                DateTime old = DateTime.Now.AddDays(-200), mid = DateTime.Now.AddDays(-40); string note;
+                Check(Orphans.TierOf(Verdict.Confirm, empty, "emptytool", mid, false, false, out note) == Tier.Recommend && note.Contains("빈 폴더"), "빈 폴더 → 정리 추천");
+                Check(Orphans.TierOf(Verdict.Confirm, logs, "oldlogs", old, false, false, out note) == Tier.Recommend && note.Contains("6개월"), "6개월 넘은 로그만 → 정리 추천");
+                Check(Orphans.TierOf(Verdict.Confirm, mix, "mixedtool", old, false, false, out note) == Tier.Judge, "설정 파일 섞임 → 직접 판단");
+                Check(Orphans.TierOf(Verdict.Confirm, young, "younglogs", mid, false, false, out note) == Tier.Judge, "6개월 안 된 로그 → 직접 판단");
+                Check(Orphans.TierOf(Verdict.Confirm, drm, "fasooagent", old, false, false, out note) == Tier.Keep, "보안 모듈 이름 → 유지 권장");
+                Check(Orphans.TierOf(Verdict.Confirm, logs, "oldlogs", old, true, false, out note) == Tier.Keep, "게임 저장 → 유지 권장");
+                Check(Orphans.TierOf(Verdict.Blocked, empty, "emptytool", old, false, false, out note) == Tier.Blocked, "정리 불가 → 정리 불가");
+                Check(Orphans.TierOf(Verdict.Confirm, Path.Combine(tmp, "NoSuchDir"), "nosuchdir", old, false, false, out note) == Tier.Judge, "읽을 수 없는 폴더 → 직접 판단(추천 아님)");
+            }
+            finally { try { Directory.Delete(tmp, true); } catch { } }
+            ok("N14 추천 단계: 빈 폴더·오래된 로그 → 정리 추천, 설정 섞임·최근 로그 → 직접 판단, 저장·보안 모듈 → 유지 권장, 읽기 실패는 추천 안 함");
+        }
+
+        static void SetUserAssist(string exe, DateTime last, bool remove)
+        {
+            const string key = @"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{C0FAC0DE-0000-4000-8000-00000000ZQ99}\Count";
+            using (var b = Engine.Base(Microsoft.Win32.RegistryHive.CurrentUser, Microsoft.Win32.RegistryView.Registry64))
+            {
+                if (remove) { b.DeleteSubKeyTree(Path.GetDirectoryName(key), false); return; }
+                var data = new byte[72]; BitConverter.GetBytes(last.ToFileTime()).CopyTo(data, 60);
+                using (var k = b.CreateSubKey(key)) k.SetValue(Orphans.Rot13(exe), data, Microsoft.Win32.RegistryValueKind.Binary);
+            }
+        }
+
+        static void SetMuiCache(string exe, string friendly, bool remove)
+        {
+            using (var b = Engine.Base(Microsoft.Win32.RegistryHive.CurrentUser, Microsoft.Win32.RegistryView.Registry64))
+            using (var k = b.CreateSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache"))
+            {
+                if (remove) k.DeleteValue(exe + ".FriendlyAppName", false);
+                else k.SetValue(exe + ".FriendlyAppName", friendly);
+            }
+        }
+
+        /// <summary>0.6.0 실제 폴더·레지스트리 시험(가짜 흔적만 만들고 지움). 실사용 PC 사례 재현: Anno 1800 Ubisoft 에뮬레이터 세이브, NemuServer(MuMu), UnrealEngineLauncher(Epic), 포터블 프로그램.</summary>
+        internal static void V060FixtureTests(Action<string> ok, StringBuilder log, List<App> apps)
+        {
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            string ubiRoot = Path.Combine(roaming, "Goldberg UplayEmu Saves"), steamRoot = Path.Combine(roaming, "Goldberg SteamEmu Saves");
+            bool ubiExisted = Directory.Exists(ubiRoot), steamExisted = Directory.Exists(steamRoot);
+            string game = Path.Combine(local, "CUFakeGameZq9 Anno"), game2 = Path.Combine(local, "CUFakeGameZq9 Custom"), customSave = Path.Combine(local, "CUFakeCustomSaveZq9"), steamGame = Path.Combine(local, "CUFakeSteamGameZq9");
+            string nemu = Path.Combine(local, "NemuServer"), unreal = Path.Combine(local, "UnrealEngineLauncher");
+            bool nemuExisted = Directory.Exists(nemu), unrealExisted = Directory.Exists(unreal);
+            string port = Path.Combine(home, "CUPortableZq9"), exe1 = Path.Combine(port, "CUFakeScrcpyZq9.exe"), exe2 = Path.Combine(port, "cuarhostzq9.exe"), exe3 = Path.Combine(port, "CUFakeRapidZq9.exe");
+            string set1 = Path.Combine(roaming, "CUFakeScrcpyZq9"), set2 = Path.Combine(roaming, "CUFakeAudioRelayZq9"), set3 = Path.Combine(roaming, "CUFakeRapidZq9");
+            string lnk = Path.Combine(desktop, "CUFakeScrcpyZq9.lnk");
+            string tEmpty = Path.Combine(local, "CUTierEmptyZq9"), tLogs = Path.Combine(local, "CUTierOldLogZq9"), tFasoo = Path.Combine(local, "CUFasooTierZq9");
+            var made = new List<string> { game, game2, customSave, steamGame, port, set1, set2, set3, tEmpty, tLogs, tFasoo };
+            if (!nemuExisted) made.Add(nemu); if (!unrealExisted) made.Add(unreal);
+            var saveDirs = new[] { Path.Combine(ubiRoot, "94553"), Path.Combine(ubiRoot, "94554"), Path.Combine(steamRoot, "94480"), Path.Combine(steamRoot, "94481") };
+            try
+            {
+                // N13 가짜 게임: 실행 파일 옆 upc_r2.ini(SavePath 비움, 확장자 .save, 개인 정보 줄 포함)
+                var bin = Path.Combine(game, @"Bin\Win64"); Directory.CreateDirectory(bin);
+                File.WriteAllText(Path.Combine(bin, "CUFakeAnnoZq9.exe"), "x");
+                File.WriteAllText(Path.Combine(bin, "upc_r2.ini"), "[Settings]\r\nUsername =cufakeuserzq9\r\nEmail = cufakeuserzq9@example.invalid\r\nUserId = cufakeidzq9\r\nSavePath =\r\nSaveExtension = .save\r\n[DLC]\r\n94557\r\n");
+                Directory.CreateDirectory(game2); File.WriteAllText(Path.Combine(game2, "CUFakeCustomZq9.exe"), "x");
+                File.WriteAllText(Path.Combine(game2, "upc_r2.ini"), "[Settings]\r\nSavePath = " + customSave + "\r\nSaveExtension = .save\r\n");
+                Directory.CreateDirectory(customSave); File.WriteAllText(Path.Combine(customSave, "0.save"), "s");
+                Directory.CreateDirectory(steamGame); File.WriteAllText(Path.Combine(steamGame, "steam_appid.txt"), "94480");
+                foreach (var d in saveDirs) { Directory.CreateDirectory(d); File.WriteAllText(Path.Combine(d, d.EndsWith("94480") || d.EndsWith("94481") ? "slot.sav" : "0.save"), "s"); }
+                Orphans.KnownUbisoft["94553"] = "cufakeannozq9.exe";
+                // N14a 별칭 폴더
+                foreach (var d in new[] { nemu, unreal }) if (!Directory.Exists(d)) { Directory.CreateDirectory(d); File.WriteAllText(Path.Combine(d, "cfg.dat"), "x"); }
+                // N8 포터블: 실행 파일 + 설정 폴더, 근거는 바탕 화면 바로가기 / MuiCache 표시 이름 / UserAssist 실행 기록
+                Directory.CreateDirectory(port); foreach (var e in new[] { exe1, exe2, exe3 }) File.WriteAllText(e, "x");
+                foreach (var d in new[] { set1, set2, set3 }) { Directory.CreateDirectory(d); File.WriteAllText(Path.Combine(d, "config.ini"), "x"); }
+                MakeShortcut(lnk, exe1);
+                SetMuiCache(exe2, "CUFakeAudioRelayZq9", false);
+                SetUserAssist(exe3, DateTime.Now.AddDays(-3), false);
+                // N14 추천 단계용
+                Directory.CreateDirectory(tEmpty);
+                Directory.CreateDirectory(Path.Combine(tLogs, "logs")); File.WriteAllText(Path.Combine(tLogs, "logs", "a.log"), "l");
+                Directory.CreateDirectory(tFasoo); File.WriteAllText(Path.Combine(tFasoo, "x.dat"), "x");
+                foreach (var d in made.Concat(saveDirs).Where(Directory.Exists)) Age(d, d == tLogs ? 200 : 40);
+
+                var gameApp = new App { Name = "CUFake Anno Zq9", Location = Engine.Canon(game), Key = "G1", Hive = Microsoft.Win32.RegistryHive.CurrentUser };
+                var game2App = new App { Name = "CUFake Custom Zq9", Location = Engine.Canon(game2), Key = "G2", Hive = Microsoft.Win32.RegistryHive.CurrentUser };
+                var steamApp = new App { Name = "CUFake Steam Game Zq9", Location = Engine.Canon(steamGame), Key = "G3", Hive = Microsoft.Win32.RegistryHive.CurrentUser };
+                var withAlias = new List<App>(apps) { gameApp, game2App, steamApp,
+                    new App { Name = "MuMu Player 12", Publisher = "Netease", Key = "G4", Hive = Microsoft.Win32.RegistryHive.CurrentUser },
+                    new App { Name = "Epic Games Launcher", Publisher = "Epic Games, Inc.", Key = "G5", Hive = Microsoft.Win32.RegistryHive.CurrentUser } };
+                var rep = FolderAnalysis.Analyze(CancellationToken.None, new Progress<string>(_ => { }), new List<string> { local, roaming }, true);
+                List<Orphans.Excluded> ex;
+                var sw = Stopwatch.StartNew();
+                var list = Orphans.Find(rep, withAlias, CancellationToken.None, out ex);
+                sw.Stop();
+                Func<List<Orphans.Item>, string, Orphans.Item> find = (l, p) => l.FirstOrDefault(x => string.Equals(x.Stat.Path, p, StringComparison.OrdinalIgnoreCase));
+                Func<string, Orphans.Excluded> exOf = p => ex.FirstOrDefault(x => string.Equals(x.Path, p, StringComparison.OrdinalIgnoreCase));
+                foreach (var p in saveDirs.Concat(new[] { customSave, nemu, unreal, set1, set2, set3, tEmpty, tLogs, tFasoo }))
+                {
+                    var it = find(list, p); var x = exOf(p);
+                    log.AppendLine("     0.6.0 재현 " + p.Substring(Math.Min(p.Length, local.Length - 20)) + " → " + (it != null ? Tiers.Label(it.Tier) + " | " + it.Why : x != null ? "제외: " + x.Why : "목록에 없음(주인 있음)"));
+                }
+                // N13
+                Check(find(list, saveDirs[0]) == null && exOf(saveDirs[0]) != null && exOf(saveDirs[0]).Why.Contains("CUFake Anno Zq9"), "Ubisoft 에뮬레이터 세이브(번호표 일치)가 설치된 게임과 연결 안 됨");
+                var u2 = find(list, saveDirs[1]); Check(u2 != null && u2.Tier == Tier.Keep && u2.Why.Contains("CUFake Anno Zq9"), "번호표에 없는 Ubisoft 세이브는 유지 권장 + 후보 게임 이름: " + (u2 == null ? "없음" : u2.Why));
+                Check(find(list, saveDirs[2]) == null && exOf(saveDirs[2]) != null && exOf(saveDirs[2]).Why.Contains("94480"), "steam_appid.txt 게임 세이브 연결 안 됨");
+                var s2 = find(list, saveDirs[3]); Check(s2 != null && s2.Tier == Tier.Keep && s2.Why.Contains("설치되지 않은 게임"), "설치 안 된 Steam 게임 세이브는 유지 권장: " + (s2 == null ? "없음" : s2.Why));
+                Check(find(list, customSave) == null, "SavePath로 지정한 세이브 폴더가 주인 없음으로 나옴");
+                ok("N13 게임 세이브: Ubisoft 번호표+upc_r2.ini 연결, steam_appid.txt 연결, SavePath 지정 폴더 연결, 모르는 번호는 유지 권장");
+                // N14a
+                if (!nemuExisted) Check(find(list, nemu) == null && exOf(nemu) != null && exOf(nemu).Why.Contains("MuMu"), "MuMu 설치 시 NemuServer 제외");
+                if (!unrealExisted) Check(find(list, unreal) == null && exOf(unreal) != null && exOf(unreal).Why.Contains("Epic"), "Epic 설치 시 UnrealEngineLauncher 제외");
+                ok("N14a 원래 프로그램 이름 표: NemuServer(MuMu)·UnrealEngineLauncher(Epic) — 원래 프로그램이 설치되어 있으면 제외");
+                // N8
+                foreach (var d in new[] { set1, set2, set3 })
+                {
+                    var x = exOf(d);
+                    Check(find(list, d) == null && x != null && x.Why.Contains("포터블"), "포터블 설정 폴더 제외: " + Path.GetFileName(d) + " " + (x == null ? "(제외 기록 없음)" : x.Why));
+                }
+                Check(exOf(set1).Why.Contains("바로가기") && exOf(set2).Why.Contains("실행 기록") && exOf(set3).Why.Contains("실행 기록"), "포터블 근거 표시");
+                ok("N8 포터블 프로그램: 바탕 화면 바로가기·MuiCache·UserAssist 근거로 설정 폴더 제외");
+                // N14
+                var te = find(list, tEmpty); var tl = find(list, tLogs); var tf = find(list, tFasoo);
+                Check(te != null && te.Tier == Tier.Recommend, "빈 폴더 → 정리 추천: " + (te == null ? "없음" : te.Tier + " " + te.Why));
+                Check(tl != null && tl.Tier == Tier.Recommend, "6개월 넘은 로그만 → 정리 추천: " + (tl == null ? "없음" : tl.Tier + " " + tl.Why));
+                Check(tf != null && tf.Tier == Tier.Keep, "보안 모듈 이름 → 유지 권장: " + (tf == null ? "없음" : tf.Tier + " " + tf.Why));
+                Check(list.All(x => x.Verdict != Verdict.Safe) && list.Where(x => x.Verdict == Verdict.Blocked).All(x => x.Tier == Tier.Blocked), "추천 단계와 판정 일관성");
+                ok("N14 추천 단계: 실제 폴더에서 정리 추천·유지 권장, 정리 불가 일관성 (판별 " + sw.ElapsedMilliseconds + "ms)");
+                // 보고서: 제외 절, 개인 정보 줄 없음
+                string reports = Path.Combine(Path.GetTempPath(), "cu-060-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    var txt = File.ReadAllText(FolderAnalysis.SaveReport(rep, withAlias, reports, list, ex));
+                    Check(txt.Contains("주인 확인으로 목록에서 뺀 폴더") && txt.Contains("94553") && txt.Contains("[정리 추천]"), "보고서에 제외 목록·추천 단계");
+                    Check(!txt.Contains("cufakeuserzq9") && !txt.Contains("cufakeidzq9"), "보고서에 에뮬레이터 설정의 개인 정보가 들어감");
+                }
+                finally { try { Directory.Delete(reports, true); } catch { } }
+                ok("보고서: 주인 확인으로 뺀 폴더 절, 추천 단계 표시, 에뮬레이터 개인 정보 줄 없음");
+
+                // 원래 프로그램이 없으면 별칭은 표시만, 포터블 실행 파일이 없어지면 다시 후보(보조 근거 표시)
+                File.Delete(exe1);
+                var list2 = Orphans.Find(rep, new List<App>(apps) { gameApp, game2App, steamApp }, CancellationToken.None);
+                if (!nemuExisted) { var n2 = find(list2, nemu); Check(n2 != null && n2.Alias.Contains("MuMu"), "원래 프로그램이 없으면 이름 표는 표시만: " + (n2 == null ? "없음" : n2.Alias)); }
+                var p1 = find(list2, set1); Check(p1 != null && p1.Verdict == Verdict.Confirm && p1.Why.Contains("파일 없음"), "포터블 실행 파일이 없어지면 후보 + 예전 실행 위치: " + (p1 == null ? "없음" : p1.Why));
+                ok("원래 프로그램 미설치 시 이름 표는 표시만, 지운 포터블 프로그램의 설정 폴더는 다시 후보(예전 실행 위치 표시)");
+            }
+            finally
+            {
+                Orphans.KnownUbisoft.Remove("94553");
+                try { SetMuiCache(exe2, null, true); } catch { }
+                try { SetUserAssist(exe3, DateTime.Now, true); } catch { }
+                try { File.Delete(lnk); } catch { }
+                foreach (var d in made.Concat(saveDirs)) try { if (Directory.Exists(d)) Directory.Delete(d, true); } catch { }
+                if (!ubiExisted) try { Directory.Delete(ubiRoot, true); } catch { }
+                if (!steamExisted) try { Directory.Delete(steamRoot, true); } catch { }
+            }
+        }
+
+        static string BackupOf(string result) { var m = System.Text.RegularExpressions.Regex.Match(result, @"백업: (.+)"); return m.Success ? Path.Combine(m.Groups[1].Value.Trim(), "manifest.json") : null; }
+
+        /// <summary>N12 묶음 검사 → 합친 결과 → 정리(백업 1개) → N3 비게 된 제작사 폴더 정리 → 복원.</summary>
+        internal static void V060BatchTests(Action<string> ok, StringBuilder log)
+        {
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string vendor = Path.Combine(local, "CUN3VendorZq9"), product = Path.Combine(vendor, "CUN3ProductZq9"), two = Path.Combine(local, "CUBatchTwoZq9");
+            try
+            {
+                Directory.CreateDirectory(product); File.WriteAllText(Path.Combine(product, "data.bin"), "p");
+                Directory.CreateDirectory(Path.Combine(vendor, "EmptySub"));
+                Directory.CreateDirectory(two); File.WriteAllText(Path.Combine(two, "data.bin"), "t");
+                Age(vendor, 40); Age(two, 40);
+                var targets = new List<Orphans.Item> {
+                    new Orphans.Item { Stat = new FolderStat { Path = product }, Verdict = Verdict.Confirm, Tier = Tier.Recommend, Why = "시험" },
+                    new Orphans.Item { Stat = new FolderStat { Path = two }, Verdict = Verdict.Confirm, Tier = Tier.Judge, Why = "시험" } };
+                var res = MainForm.BatchScan(targets, CancellationToken.None, new Progress<string>(_ => { }));
+                Check(!res.Item2, "취소하지 않았는데 일부만 검사");
+                var tiers = MainForm.BatchTiers(res.Item1, targets);
+                var hp = res.Item1.Hits.FirstOrDefault(h => h.Kind == "폴더" && string.Equals(h.Path, Engine.Canon(product), StringComparison.OrdinalIgnoreCase));
+                var ht = res.Item1.Hits.FirstOrDefault(h => h.Kind == "폴더" && string.Equals(h.Path, Engine.Canon(two), StringComparison.OrdinalIgnoreCase));
+                Check(hp != null && hp.Allowed && hp.Verdict == Verdict.Confirm && tiers[hp] == Tier.Recommend, "묶음 결과: 제품 폴더 확인 필요 + 정리 추천 물려받음: " + (hp == null ? "없음" : hp.Verdict + " " + hp.Why));
+                Check(ht != null && ht.Allowed && tiers[ht] == Tier.Judge, "묶음 결과: 두 번째 흔적");
+                Check(res.Item1.Hits.All(h => h.Verdict != Verdict.Safe), "묶음 결과에 안전 판정(수동 검사는 확인 필요까지만)");
+                Check(Directory.Exists(product) && Directory.Exists(two), "묶음 검사 중 삭제 없음");
+                ok("N12 묶음 검사: 흔적 2개 → 결과 하나, 추천 단계 물려받기, 검사 중 삭제 없음");
+
+                var apps = Engine.Desktop(CancellationToken.None);
+                var result = Engine.Cleanup(new List<Hit> { hp, ht }, apps, new Progress<string>(_ => { }));
+                log.AppendLine("     묶음 정리: " + result.Split('\n')[0].Trim());
+                Check(!Directory.Exists(product) && !Directory.Exists(two) && result.Contains("성공 2개"), "묶음 정리 결과: " + result);
+                var manifest1 = BackupOf(result); Check(manifest1 != null && File.Exists(manifest1), "묶음 정리 백업 1개");
+                var empties = Engine.EmptyParents(new List<Hit> { hp, ht }, apps);
+                Check(empties.Count == 1 && string.Equals(empties[0], Engine.Canon(vendor), StringComparison.OrdinalIgnoreCase), "비게 된 제작사 폴더 찾기: " + string.Join(", ", empties));
+                var r2 = Engine.CleanupEmptyFolders(empties, new Progress<string>(_ => { }));
+                Check(!Directory.Exists(vendor) && r2.Contains("성공 1개"), "빈 제작사 폴더 정리: " + r2);
+                var manifest2 = BackupOf(r2); Check(manifest2 != null && File.Exists(manifest2), "빈 폴더 백업 기록");
+                ok("N12 묶음 정리(백업 1개) + N3 비게 된 제작사 폴더 정리");
+
+                var s1 = Engine.Restore(manifest2, new Progress<string>(_ => { }));
+                Check(Directory.Exists(Path.Combine(vendor, "EmptySub")), "빈 제작사 폴더 복원: " + s1);
+                var s2 = Engine.Restore(manifest1, new Progress<string>(_ => { }));
+                Check(File.Exists(Path.Combine(product, "data.bin")) && File.Exists(Path.Combine(two, "data.bin")), "묶음 정리 복원: " + s2);
+                ok("복원: 빈 제작사 폴더(하위 빈 폴더 포함) → 묶음 정리 항목 순서로 원래 위치 복원");
+
+                // 파일이 있는 제작사 폴더, 주요 위치 바로 아래가 아닌 폴더는 대상이 아님
+                File.WriteAllText(Path.Combine(vendor, "keep.txt"), "k");
+                var keepHit = new Hit { Kind = "폴더", Path = Engine.Canon(Path.Combine(vendor, "GoneZq9")) };
+                Check(Engine.EmptyParents(new List<Hit> { keepHit }, apps).Count == 0, "파일이 있는 제작사 폴더를 빈 폴더로 봄");
+                ok("N3 보호: 파일이 남은 제작사 폴더는 정리 제안 안 함");
+            }
+            finally
+            {
+                foreach (var d in new[] { vendor, two }) try { if (Directory.Exists(d)) Directory.Delete(d, true); } catch { }
+            }
         }
 
         static string Hash(string file)

@@ -19,7 +19,10 @@ namespace CleanUninstaller
         FolderReport folderRep;
         ListView fTop, fSub, fLarge, fCache, fErrors, fOrphan;
         List<Orphans.Item> orphans = new List<Orphans.Item>();
-        Label fSummary; Button fStart, fSave;
+        List<Orphans.Excluded> orphanExcluded = new List<Orphans.Excluded>();
+        Label fSummary, fOrphanInfo; Button fStart, fSave; FlowLayoutPanel fOrphanBar;
+        bool orphanBulk;
+        const int MaxBatch = 50;
 
         /// <summary>정렬용 값(문자열·숫자)을 Tag에 넣고 열 머리글 클릭으로 정렬합니다.</summary>
         sealed class Sorter : IComparer
@@ -86,17 +89,40 @@ namespace CleanUninstaller
             fLarge = MakeList("큰 파일 (50MB 이상, 최대 200개)", 520, "실제 크기", 90, "디스크 저장(추정)", 120, "수정 날짜", 85);
             fCache = MakeList("캐시·임시·로그 후보 (이름 기준 참고용 — 삭제 승인 아님)", 520, "실제 크기", 90, "디스크 저장(추정)", 120, "파일 수", 80, "하위 폴더", 75, "마지막 변경", 85);
             fErrors = MakeList("검사 오류 (접근 권한 등, 최대 100개 예시)", 900);
-            fOrphan = MakeList("주인 없는 흔적 — 지금 설치된 프로그램과 연결되지 않는 폴더 (오른쪽 클릭 → 흔적 검사로 확인)", 400, "실제 크기", 85, "마지막 변경", 80, "판정", 75, "이유", 330);
+            fOrphan = MakeList("주인 없는 흔적 — 지금 설치된 프로그램과 연결되지 않는 폴더", 300, "추천", 75, "원래 프로그램(추정)", 110, "실제 크기", 75, "마지막 변경", 80, "판정", 70, "이유", 220);
+            foreach (int i in new[] { 1, 2, 5, 6 }) fOrphan.Columns[i].TextAlign = HorizontalAlignment.Left;
+            fOrphan.CheckBoxes = true; fOrphan.SmallImageList = Tiers.Images();
+            fOrphan.ItemCheck += (s, e) =>
+            {
+                var o = OrphanOf(fOrphan.Items[e.Index]);
+                if (o == null) return;
+                if (o.Tier == Tier.Blocked) { e.NewValue = CheckState.Unchecked; return; }
+                if (!orphanBulk && e.NewValue == CheckState.Checked && e.CurrentValue != CheckState.Checked && o.Tier == Tier.Keep)
+                    if (MessageBox.Show(this, "유지 권장 항목입니다.\r\n" + o.Stat.Path + "\r\n\r\n이유: " + o.Why + "\r\n\r\n게임 저장 파일·보안 모듈·설치된 게임 세이브처럼 다시 필요할 수 있는 폴더입니다. 그래도 선택할까요?", "유지 권장", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                        e.NewValue = CheckState.Unchecked;
+            };
+            fOrphan.ItemChecked += (s, e) => UpdateOrphanInfo();
+            fOrphanBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 36, Padding = new Padding(3), WrapContents = false };
+            var bRec = new Button { Text = "추천 항목 모두 선택", Width = 150, Height = 28, Image = fOrphan.SmallImageList.Images[(int)Tier.Recommend], TextImageRelation = TextImageRelation.ImageBeforeText };
+            var bNone = new Button { Text = "전체 해제", Width = 85, Height = 28 };
+            var bClean = new Button { Text = "선택한 흔적 정리…", Width = 140, Height = 28 };
+            fOrphanInfo = new Label { AutoSize = true, Padding = new Padding(6, 8, 0, 0) };
+            bRec.Click += (s, e) => { orphanBulk = true; try { foreach (ListViewItem it in fOrphan.Items) { var o = OrphanOf(it); if (o != null && o.Tier == Tier.Recommend) it.Checked = true; } } finally { orphanBulk = false; } };
+            bNone.Click += (s, e) => { foreach (ListViewItem it in fOrphan.Items) it.Checked = false; };
+            bClean.Click += async (s, e) => await TraceMany(OrphanTargets());
+            fOrphanBar.Controls.AddRange(new Control[] { bRec, bNone, bClean, fOrphanInfo });
             fTop.SelectedIndexChanged += (s, e) => ShowSubs();
 
             var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = 230 };
             split.Panel1.Controls.Add(fTop); split.Panel2.Controls.Add(fSub);
             var inner = new TabControl { Dock = DockStyle.Fill };
             foreach (var p in new[] { Tuple.Create("폴더별 용량", (Control)split), Tuple.Create("큰 파일", (Control)fLarge), Tuple.Create("캐시·임시·로그 후보", (Control)fCache), Tuple.Create("주인 없는 흔적", (Control)fOrphan), Tuple.Create("검사 오류", (Control)fErrors) })
-            { var tp = new TabPage(p.Item1); tp.Controls.Add(p.Item2); inner.TabPages.Add(tp); }
+            { var tp = new TabPage(p.Item1); tp.Controls.Add(p.Item2); if (p.Item2 == fOrphan) tp.Controls.Add(fOrphanBar); inner.TabPages.Add(tp); }
             pageFolders.Controls.Add(inner); pageFolders.Controls.Add(top);
 
-            foreach (var l in new[] { fTop, fSub, fCache, fLarge, fOrphan }) l.ContextMenuStrip = FolderMenu(l);
+            foreach (var l in new[] { fTop, fSub, fCache, fLarge }) l.ContextMenuStrip = FolderMenu(l);
+            fOrphan.ContextMenuStrip = OrphanMenu();
+            UpdateOrphanInfo();
             tabs.TabPages.Add(pagePrograms); tabs.TabPages.Add(pageFolders);
             tabs.SelectedIndexChanged += (s, e) =>
             {
@@ -118,6 +144,152 @@ namespace CleanUninstaller
             if (l != fLarge) { m.Items.Add(new ToolStripSeparator()); m.Items.Add(trace); }
             m.Opening += (s, e) => { var p = path(); e.Cancel = p == null || busy; trace.Enabled = p != null && Directory.Exists(p); };
             return m;
+        }
+
+        static Orphans.Item OrphanOf(ListViewItem it) { var tag = it.Tag as object[]; return tag != null && tag.Length > 7 ? tag[7] as Orphans.Item : null; }
+
+        /// <summary>[주인 없는 흔적] 오른쪽 클릭 메뉴: 한 줄이면 기존처럼 열기·복사·흔적 검사, 체크나 여러 줄 선택이 있으면 묶음 정리.</summary>
+        ContextMenuStrip OrphanMenu()
+        {
+            var m = new ContextMenuStrip();
+            Func<string> path = () => fOrphan.SelectedItems.Count == 1 ? fOrphan.SelectedItems[0].Text : null;
+            var open = new ToolStripMenuItem("탐색기에서 열기", null, (s, e) => OpenInExplorer(path()));
+            var copy = new ToolStripMenuItem("경로 복사", null, (s, e) => { var p = path(); if (p != null) try { Clipboard.SetText(p); } catch { } });
+            var trace = new ToolStripMenuItem("흔적 검사로 확인 (정리 판정)", null, async (s, e) => await TraceFromFolder(path()));
+            var many = new ToolStripMenuItem("체크한(선택한) 흔적 정리…", null, async (s, e) => await TraceMany(OrphanTargets()));
+            m.Items.AddRange(new ToolStripItem[] { open, copy, new ToolStripSeparator(), trace, many });
+            m.Opening += (s, e) =>
+            {
+                var p = path(); int n = OrphanTargets().Count;
+                e.Cancel = busy || (p == null && n == 0);
+                open.Enabled = copy.Enabled = p != null; trace.Enabled = p != null && Directory.Exists(p);
+                many.Text = "체크한(선택한) 흔적 " + n + "개 정리…"; many.Enabled = n > 0;
+            };
+            return m;
+        }
+
+        /// <summary>묶음 정리 대상: 체크한 항목, 체크가 없으면 선택한 줄.</summary>
+        List<Orphans.Item> OrphanTargets()
+        {
+            var c = fOrphan.CheckedItems.Cast<ListViewItem>().Select(OrphanOf).Where(x => x != null).ToList();
+            return c.Count > 0 ? c : fOrphan.SelectedItems.Cast<ListViewItem>().Select(OrphanOf).Where(x => x != null).ToList();
+        }
+
+        void UpdateOrphanInfo()
+        {
+            if (fOrphanInfo == null) return;
+            int n = fOrphan.CheckedItems.Count, keep = fOrphan.CheckedItems.Cast<ListViewItem>().Count(x => { var o = OrphanOf(x); return o != null && o.Tier == Tier.Keep; });
+            fOrphanInfo.Text = orphans.Count == 0 ? "색: 초록 정리 추천 · 노랑 직접 판단 · 빨강 유지 권장 · 회색 정리 불가 (처음엔 아무것도 선택하지 않음)"
+                : "체크 " + n + "개" + (keep > 0 ? " (유지 권장 " + keep + "개 포함)" : "") + " — 바로 지우지 않고 흔적 검사 결과창에서 다시 고릅니다";
+        }
+
+        sealed class Prefixed : IProgress<string>
+        {
+            readonly IProgress<string> inner; readonly string prefix;
+            public Prefixed(IProgress<string> inner, string prefix) { this.inner = inner; this.prefix = prefix; }
+            public void Report(string value) { inner.Report(prefix + value); }
+        }
+
+        /// <summary>N12: 흔적마다 기존 흔적 검사(수동 검사와 같은 입력)를 차례로 돌리고 결과를 합칩니다. 취소하면 그때까지 결과만 돌려줍니다(삭제 없음).</summary>
+        internal static Tuple<Report, bool> BatchScan(List<Orphans.Item> targets, System.Threading.CancellationToken t, IProgress<string> p)
+        {
+            var all = Engine.Desktop(t); var reports = new List<Report>(); bool partial = false; int k = 0;
+            foreach (var o in targets)
+            {
+                k++;
+                string path = o.Stat.Path, name = Path.GetFileName(path), parent = Path.GetDirectoryName(path);
+                bool parentIsRoot = FolderAnalysis.DefaultRoots().Any(r => string.Equals(Engine.Canon(parent), r, StringComparison.OrdinalIgnoreCase));
+                var app = new App { Name = name, Publisher = parentIsRoot ? "" : Path.GetFileName(parent), Location = Engine.Canon(path), Manual = true };
+                try { reports.Add(Engine.Scan(app, all, t, new Prefixed(p, k + "/" + targets.Count + " " + name + ": "), false)); }
+                catch (OperationCanceledException) { partial = true; break; }
+            }
+            return Tuple.Create(Engine.MergeReports(reports), partial);
+        }
+
+        /// <summary>합친 결과의 추천 단계: 흔적 폴더 자체는 [주인 없는 흔적]의 단계를 물려받고, 대상 파일이 없는 바로가기는 정리 추천, 나머지는 직접 판단.</summary>
+        internal static Dictionary<Hit, Tier> BatchTiers(Report merged, List<Orphans.Item> targets)
+        {
+            var map = new Dictionary<Hit, Tier>();
+            foreach (var h in merged.Hits)
+            {
+                Tier t = Tier.Judge;
+                if (!h.Allowed) t = Tier.Blocked;
+                else if (h.Kind == "폴더")
+                {
+                    var o = targets.FirstOrDefault(x => string.Equals(Engine.Canon(x.Stat.Path), h.Path, StringComparison.OrdinalIgnoreCase));
+                    if (o != null && o.Tier != Tier.Blocked) t = o.Tier;
+                    else if (targets.Any(x => x.Tier == Tier.Keep && Engine.Overlap(h.Path, Engine.Canon(x.Stat.Path)))) t = Tier.Keep;
+                }
+                else if (h.Kind == "바로가기" && h.Target.Length > 3 && Engine.State(Engine.Canon(h.Target)) == "없음") t = Tier.Recommend;
+                map[h] = t;
+            }
+            return map;
+        }
+
+        /// <summary>N12 [선택한 흔적 정리…]: 여러 흔적 검사 → 결과창 하나 → 체크 → 백업 후 정리 → 같은 대상 재검사. 목록에서 바로 지우지 않습니다.</summary>
+        async Task TraceMany(List<Orphans.Item> items)
+        {
+            if (busy) return;
+            if (items.Count == 0) { Info("정리할 흔적을 체크하거나 여러 줄을 선택하세요."); return; }
+            var skipped = new List<string>(); var targets = new List<Orphans.Item>();
+            foreach (var o in items)
+            {
+                string path = o.Stat.Path;
+                if (o.Verdict == Verdict.Blocked) skipped.Add(path + " — 정리 불가: " + o.Why);
+                else if (Engine.Norm(Path.GetFileName(path)).Length < 5) skipped.Add(path + " — 폴더 이름이 너무 짧아(5글자 미만) 이름 기준 흔적 검사를 할 수 없음");
+                else if (!Directory.Exists(path)) skipped.Add(path + " — 이미 없음(다시 분석해 주세요)");
+                else targets.Add(o);
+            }
+            if (targets.Count > MaxBatch) { skipped.AddRange(targets.Skip(MaxBatch).Select(x => x.Stat.Path + " — 한 번에 최대 " + MaxBatch + "개까지 검사")); targets = targets.Take(MaxBatch).ToList(); }
+            if (targets.Count == 0) { Info("검사할 수 있는 흔적이 없습니다.\r\n" + string.Join("\r\n", skipped.Take(15))); return; }
+            bool cleaned = false;
+            try
+            {
+                var res = await Run("여러 흔적 검사", true, (t, p) => BatchScan(targets, t, p));
+                while (true)
+                {
+                    var tiers = BatchTiers(res.Item1, targets);
+                    List<Hit> chosen;
+                    using (var d = new ResultForm("주인 없는 흔적 " + targets.Count + "개 묶음 검사", res.Item1, dark, tiers, skipped, res.Item2))
+                    {
+                        if (d.ShowDialog(this) != DialogResult.OK || d.Chosen.Count == 0) break;
+                        chosen = d.Chosen;
+                    }
+                    int keep = chosen.Count(h => tiers.ContainsKey(h) && tiers[h] == Tier.Keep), svc = chosen.Count(h => h.Kind == "서비스");
+                    if (!Ask("선택한 " + chosen.Count + "개 항목을 백업 후 정리할까요?" + (keep > 0 ? "\r\n주의: 유지 권장 항목 " + keep + "개(게임 저장·보안 모듈 등)가 포함되어 있습니다." : "") + (svc > 0 ? "\r\n서비스 " + svc + "개를 중지한 뒤 삭제합니다." : "") + "\r\n사용자 설정 또는 데이터가 포함될 수 있습니다.\r\n모든 항목은 백업 후 정리되며 [도구 → 백업 복원]으로 되돌릴 수 있습니다.")) break;
+                    var result = await Run("백업 및 정리", false, (t, p) => Engine.Cleanup(chosen, Engine.Desktop(t), p));
+                    cleaned = true;
+                    result += await OfferEmpty(await Run("빈 제작사 폴더 확인", false, (t, p) => Engine.EmptyParents(chosen, Engine.Desktop(t))));
+                    RemoveGoneOrphans();
+                    res = await Run("정리 후 재검사", true, (t, p) => BatchScan(targets, t, p));
+                    int left = res.Item1.Hits.Count(x => x.Allowed);
+                    Info(result + "\r\n\r\n정리 후 재검사: 남은 후보 " + res.Item1.Hits.Count + "개 (정리 가능 " + left + "개)");
+                    if (left == 0 || !Ask("정리 가능한 후보 " + left + "개가 남아 있습니다. 결과를 다시 볼까요?")) break;
+                }
+            }
+            catch (OperationCanceledException) { Info("검사를 취소했습니다. 추가 삭제하지 않았습니다."); }
+            catch (Exception e) { Engine.Log(e.ToString()); Info("묶음 검사 오류: " + e.Message); }
+            if (cleaned) { await Reload(); if (folderRep != null) fSummary.Text = FolderSummary() + "\r\n정리한 폴더는 목록에서 뺐습니다. 다른 결과까지 새로 보려면 [분석 시작]을 다시 누르세요."; }
+        }
+
+        /// <summary>N3: 정리 뒤 비게 된 제작사 폴더를 함께 정리할지 한 번 묻습니다(빈 폴더만, 백업 기록 후 정리 — 복원 가능).</summary>
+        async Task<string> OfferEmpty(List<string> empties)
+        {
+            if (empties == null || empties.Count == 0) return "";
+            if (!Ask("정리 후 비게 된 제작사 폴더 " + empties.Count + "개가 있습니다. 함께 정리할까요?\r\n" + string.Join("\r\n", empties.Take(10)) + (empties.Count > 10 ? "\r\n…" : "") + "\r\n\r\n파일이 하나도 없는 빈 폴더만 정리하며, 백업 기록이 남아 [도구 → 백업 복원]으로 다시 만들 수 있습니다."))
+                return "\r\n비게 된 제작사 폴더 " + empties.Count + "개는 남겨 두었습니다.";
+            return "\r\n\r\n" + await Run("빈 제작사 폴더 정리", false, (t, p) => Engine.CleanupEmptyFolders(empties, p));
+        }
+
+        /// <summary>정리되어 없어진 폴더를 [주인 없는 흔적] 목록에서 뺍니다(전체 재분석 없이).</summary>
+        void RemoveGoneOrphans()
+        {
+            fOrphan.BeginUpdate();
+            foreach (ListViewItem it in fOrphan.Items.Cast<ListViewItem>().ToList())
+                if (!Directory.Exists(it.Text)) { var o = OrphanOf(it); if (o != null) orphans.Remove(o); fOrphan.Items.Remove(it); }
+            fOrphan.EndUpdate();
+            UpdateOrphanInfo();
+            if (folderRep != null) fSummary.Text = FolderSummary();
         }
 
         void OpenInExplorer(string p)
@@ -148,7 +320,7 @@ namespace CleanUninstaller
         {
             var r = folderRep;
             return (r.Cancelled ? "분석 취소됨(일부 결과)" : "분석 완료") + " · " + r.Start.ToString("HH:mm") + " · " + Math.Max(1, (int)(r.End - r.Start).TotalSeconds) + "초 · 실제 " + FolderAnalysis.Size(r.TotalBytes) + " / 디스크 저장(추정) " + FolderAnalysis.Size(r.TotalStored) + "\r\n" +
-                "큰 파일 " + r.Large.Count + "개 · 캐시 후보 " + r.Cache.Count + "개 · 주인 없는 흔적 " + orphans.Count(x => x.Verdict != Verdict.Blocked) + "개(정리 불가 " + orphans.Count(x => x.Verdict == Verdict.Blocked) + "개 별도) · 오류 " + r.Errors.ToString("N0") + "건 · 연결 경로 건너뜀 " + r.Skipped.ToString("N0") + "건" +
+                "큰 파일 " + r.Large.Count + "개 · 캐시 후보 " + r.Cache.Count + "개 · 주인 없는 흔적 " + orphans.Count(x => x.Verdict != Verdict.Blocked) + "개(정리 추천 " + orphans.Count(x => x.Tier == Tier.Recommend) + " · 유지 권장 " + orphans.Count(x => x.Tier == Tier.Keep) + ", 정리 불가 " + orphans.Count(x => x.Verdict == Verdict.Blocked) + "개 별도, 주인 확인으로 제외 " + orphanExcluded.Count + "개) · 오류 " + r.Errors.ToString("N0") + "건 · 연결 경로 건너뜀 " + r.Skipped.ToString("N0") + "건" +
                 (r.StoredApi ? "" : "\r\n디스크 저장 크기를 확인할 수 없어 실제 크기만 참고하세요.");
         }
 
@@ -170,8 +342,10 @@ namespace CleanUninstaller
                     p.Report("주인 없는 흔적 판별 중");
                     var owners = apps.ToList();
                     try { p.Report("스토어 앱 목록 확인 중"); owners.AddRange(Engine.Store()); } catch (Exception ex) { Engine.Log("주인 없는 흔적: 스토어 앱 목록 실패 " + ex.Message); }
-                    try { orphans = rep.Cancelled ? new List<Orphans.Item>() : Orphans.Find(rep, owners, t); }
+                    List<Orphans.Excluded> excl = new List<Orphans.Excluded>();
+                    try { orphans = rep.Cancelled ? new List<Orphans.Item>() : Orphans.Find(rep, owners, t, out excl); }
                     catch (OperationCanceledException) { orphans = new List<Orphans.Item>(); }
+                    orphanExcluded = excl ?? new List<Orphans.Excluded>();
                     return rep;
                 });
             }
@@ -180,12 +354,13 @@ namespace CleanUninstaller
             foreach (var l in new[] { fTop, fSub, fLarge, fCache, fErrors, fOrphan }) { l.BeginUpdate(); l.Items.Clear(); }
             foreach (var o in orphans)
             {
-                var it = new ListViewItem(new[] { o.Stat.Path, FolderAnalysis.Size(o.Stat.Bytes), o.Stat.LastChange == DateTime.MinValue ? "" : o.Stat.LastChange.ToString("yyyy-MM-dd"), o.Verdict == Verdict.Blocked ? "정리 불가" : "확인 필요", o.Why })
-                { Tag = new object[] { o.Stat.Path, o.Stat.Bytes, o.Stat.LastChange, (o.Verdict == Verdict.Blocked ? "1" : "0") + (long.MaxValue - o.Stat.Bytes).ToString("D19"), o.Why }, ToolTipText = o.Why };
+                var it = new ListViewItem(new[] { o.Stat.Path, Tiers.Label(o.Tier), o.Alias, FolderAnalysis.Size(o.Stat.Bytes), o.Stat.LastChange == DateTime.MinValue ? "" : o.Stat.LastChange.ToString("yyyy-MM-dd"), o.Verdict == Verdict.Blocked ? "정리 불가" : "확인 필요", o.Why })
+                { Tag = new object[] { o.Stat.Path, ((int)o.Tier).ToString() + (long.MaxValue - o.Stat.Bytes).ToString("D19"), o.Alias, o.Stat.Bytes, o.Stat.LastChange, (o.Verdict == Verdict.Blocked ? "1" : "0") + (long.MaxValue - o.Stat.Bytes).ToString("D19"), o.Why, o },
+                  ToolTipText = "추천: " + Tiers.Label(o.Tier) + (o.Alias.Length > 0 ? "\r\n원래 프로그램(추정): " + o.Alias : "") + "\r\n" + o.Why, ImageIndex = (int)o.Tier };
                 it.ForeColor = o.Verdict == Verdict.Blocked ? Color.Gray : (dark ? Color.Orange : Color.DarkOrange);
                 fOrphan.Items.Add(it);
             }
-            var os = (Sorter)fOrphan.ListViewItemSorter; os.Col = 3; os.Desc = false; // 확인 필요 먼저, 그 안에서 큰 순서
+            var os = (Sorter)fOrphan.ListViewItemSorter; os.Col = 1; os.Desc = false; // 정리 추천 → 직접 판단 → 유지 권장 → 정리 불가, 같은 단계는 큰 순서
             foreach (var root in r.Roots) foreach (var i in root.Items) fTop.Items.Add(StatItem(i, true));
             foreach (var root in r.Roots.Where(x => x.Unavailable)) fErrors.Items.Add(new ListViewItem(root.Path + " :: " + root.Note) { Tag = new object[] { root.Path } });
             foreach (var f in r.Large) fLarge.Items.Add(new ListViewItem(new[] { f.Path, FolderAnalysis.Size(f.Bytes), FolderAnalysis.Size(f.Stored), f.Modified.ToString("yyyy-MM-dd") }) { Tag = new object[] { f.Path, f.Bytes, f.Stored, f.Modified } });
@@ -193,7 +368,7 @@ namespace CleanUninstaller
             foreach (var e in r.Examples) fErrors.Items.Add(new ListViewItem(e) { Tag = new object[] { e } });
             var s = (Sorter)fTop.ListViewItemSorter; s.Col = 2; s.Desc = true;
             foreach (var l in new[] { fTop, fSub, fLarge, fCache, fErrors }) { l.Sort(); FitFirstColumn(l); l.EndUpdate(); }
-            fOrphan.Sort(); FitFirstColumn(fOrphan); fOrphan.EndUpdate();
+            fOrphan.Sort(); FitFirstColumn(fOrphan); fOrphan.EndUpdate(); UpdateOrphanInfo();
             if (tabs.SelectedTab == pageFolders) status.Text = FolderStatusLine();
             fSave.Enabled = true;
             fSummary.Text = FolderSummary();
@@ -225,7 +400,7 @@ namespace CleanUninstaller
                     folder = d.SelectedPath;
                 }
                 var apps = desktop.ToList();
-                string path = FolderAnalysis.SaveReport(folderRep, apps, folder, orphans);
+                string path = FolderAnalysis.SaveReport(folderRep, apps, folder, orphans, orphanExcluded);
                 Engine.Log("폴더 분석 보고서 저장: " + path);
                 if (MessageBox.Show(this, "보고서를 저장했습니다.\r\n" + path + "\r\n\r\n파일 이름·경로·설치 프로그램 정보가 들어 있으니 공유 전에 확인하세요.\r\n지금 열까요?", "보고서 저장", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
                     Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
@@ -256,7 +431,7 @@ namespace CleanUninstaller
         {
             if (fTop == null) return;
             foreach (var l in new[] { fTop, fSub, fLarge, fCache, fErrors, fOrphan }) { l.BackColor = lv.BackColor; l.ForeColor = lv.ForeColor; }
-            fSummary.ForeColor = ForeColor;
+            fSummary.ForeColor = ForeColor; fOrphanInfo.ForeColor = ForeColor;
         }
     }
 }

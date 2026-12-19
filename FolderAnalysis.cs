@@ -249,7 +249,7 @@ namespace CleanUninstaller
         }
 
         /// <summary>보고서를 TXT(UTF-8)로 저장합니다. 같은 이름이 있으면 (2), (3)…을 붙여 덮어쓰지 않습니다. 저장된 경로를 돌려줍니다.</summary>
-        public static string SaveReport(FolderReport rep, List<App> apps, string folder, List<Orphans.Item> orphans = null)
+        public static string SaveReport(FolderReport rep, List<App> apps, string folder, List<Orphans.Item> orphans = null, List<Orphans.Excluded> excluded = null)
         {
             Directory.CreateDirectory(folder);
             string name = "CleanUninstaller-폴더분석-" + rep.Start.ToString("yyyyMMdd-HHmmss");
@@ -278,8 +278,14 @@ namespace CleanUninstaller
             if (orphans != null)
             {
                 L(""); L("===== 주인 없는 흔적 (지금 설치된 프로그램과 연결되지 않는 폴더 — 이름 기준 판정, 바로 지우지 말고 흔적 검사로 확인) =====");
-                foreach (var o in orphans) L((o.Verdict == Verdict.Blocked ? "[정리 불가] " : "[확인 필요] ") + o.Stat.Path + " | 실제 " + Size(o.Stat.Bytes) + " | 마지막 변경 " + (o.Stat.LastChange == DateTime.MinValue ? "?" : o.Stat.LastChange.ToString("yyyy-MM-dd")) + " | " + o.Why);
+                foreach (var o in orphans) L((o.Verdict == Verdict.Blocked ? "[정리 불가] " : "[확인 필요] ") + "[" + Tiers.Label(o.Tier) + "] " + o.Stat.Path + " | 실제 " + Size(o.Stat.Bytes) + " | 마지막 변경 " + (o.Stat.LastChange == DateTime.MinValue ? "?" : o.Stat.LastChange.ToString("yyyy-MM-dd")) + (o.Alias.Length > 0 ? " | 원래 프로그램(추정) " + o.Alias : "") + " | " + o.Why);
                 if (orphans.Count == 0) L("(없음)");
+                if (excluded != null)
+                {
+                    L(""); L("===== 주인 확인으로 목록에서 뺀 폴더 (게임 세이브 연결·포터블 프로그램·원래 프로그램 이름 표) =====");
+                    foreach (var x in excluded) L(x.Path + " | " + x.Why);
+                    if (excluded.Count == 0) L("(없음)");
+                }
             }
             L(""); L("===== 큰 파일 (" + Size(LargeMin) + " 이상, 큰 순서 최대 " + LargeMax + "개) =====");
             foreach (var f in rep.Large) L(f.Path + " | 실제 " + Size(f.Bytes) + " | 디스크 저장(추정) " + Size(f.Stored) + " | 수정 " + f.Modified.ToString("yyyy-MM-dd HH:mm"));

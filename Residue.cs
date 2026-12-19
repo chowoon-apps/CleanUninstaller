@@ -763,6 +763,101 @@ namespace CleanUninstaller
             return "정리 성공 " + done + "개 / 실패 " + fail + "개\r\n백업: " + dir + "\r\n" + string.Join("\r\n", details);
         }
 
+        // ───────────────────────── N12 여러 흔적 결과 합치기 ─────────────────────────
+        /// <summary>
+        /// 여러 흔적 검사 결과를 하나로 합칩니다. 같은 항목(종류·하이브·뷰·경로)이 여러 번 나오면 하나만 남기고 판정은 더 엄격한 쪽(정리 불가 &gt; 확인 필요 &gt; 안전)을 따릅니다.
+        /// 정리 가능한 폴더 안의 다른 후보는 그 폴더와 함께 정리되므로 따로 고르지 않게 합니다(단일 검사와 같은 규칙).
+        /// </summary>
+        public static Report MergeReports(IEnumerable<Report> reports)
+        {
+            var merged = new Report(); var index = new Dictionary<string, Hit>(CI);
+            foreach (var r in reports)
+            {
+                merged.Errors += r.Errors; merged.Truncated |= r.Truncated;
+                foreach (var n in r.Notes) merged.Notes.Add(n);
+                foreach (var h in r.Hits)
+                {
+                    string key = h.Kind + "|" + h.Hive + "|" + h.View + "|" + h.Path; Hit old;
+                    if (!index.TryGetValue(key, out old)) { index[key] = h; merged.Hits.Add(h); continue; }
+                    if (h.Verdict > old.Verdict)
+                    {
+                        old.Verdict = h.Verdict; old.Why = h.Why + " (다른 흔적 검사(" + (h.Owner == null ? "?" : h.Owner.Name) + ")의 더 엄격한 판정)"; old.Allowed = h.Allowed && old.Allowed;
+                    }
+                    if (h.Verdict == Verdict.Blocked) old.Allowed = false;
+                }
+            }
+            var folders = merged.Hits.Where(x => x.Kind == "폴더" && x.Allowed).Select(x => x.Path).ToList();
+            foreach (var h in merged.Hits)
+                if ((h.Kind == "폴더" || h.Kind == "파일") && folders.Any(f => Under(h.Path, f)))
+                { h.Verdict = Verdict.Blocked; h.Allowed = false; h.Why = "상위 폴더 정리에 포함됨"; }
+            return merged;
+        }
+
+        // ───────────────────────── N3 비게 된 제작사 폴더 ─────────────────────────
+        /// <summary>
+        /// 정리로 옮긴 폴더의 바로 위 폴더 가운데, 주요 6곳 바로 아래에 있고 파일이 하나도 남지 않은 폴더(예: Program Files\Google).
+        /// 연결 경로·보호 경로·Windows·공용 이름·다른 프로그램 위치·실행 중 프로세스가 있으면 빼고, 정리하지 않고 목록만 돌려줍니다.
+        /// </summary>
+        public static List<string> EmptyParents(IEnumerable<Hit> cleaned, List<App> apps)
+        {
+            var result = new List<string>(); var roots = Roots(); var running = RunningImages();
+            foreach (var h in cleaned.Where(x => x.Kind == "폴더"))
+            {
+                try
+                {
+                    if (Directory.Exists(h.Path)) continue; // 정리되지 않은 폴더
+                    string parent = Canon(Path.GetDirectoryName(h.Path));
+                    if (parent.Length < 4 || result.Contains(parent, CI) || !Directory.Exists(parent)) continue;
+                    if (!roots.Any(r => CI.Equals(Canon(Path.GetDirectoryName(parent)), r))) continue; // 주요 위치 바로 아래만
+                    if (!NoLink(parent) || ProtectedPath(parent) || Overlap(parent, Canon(Data)) || Orphans.IsSystem(Path.GetFileName(parent))) continue;
+                    if (Directory.EnumerateFiles(parent, "*", SearchOption.AllDirectories).Any()) continue;
+                    if (Directory.EnumerateDirectories(parent, "*", SearchOption.AllDirectories).Any(d => (File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0)) continue;
+                    if (apps.Any(a => new[] { a.Location, Exe(a.Icon), Exe(a.Command) }.Any(p => p.Length > 3 && (Overlap(p, parent) || Under(p, parent))))) continue;
+                    if (running.Any(x => Under(x, parent))) continue;
+                    result.Add(parent);
+                }
+                catch { }
+            }
+            return result;
+        }
+
+        /// <summary>빈 폴더를 백업 기록(manifest의 "빈 폴더") 후 지웁니다. 복원하면 같은 경로에 빈 폴더를 다시 만듭니다. 지우기 직전에 파일이 없는지 다시 확인합니다.</summary>
+        public static string CleanupEmptyFolders(List<string> dirs, IProgress<string> prog)
+        {
+            Directory.CreateDirectory(BackupRoot);
+            if (!NoLink(BackupRoot)) throw new Exception("백업 경로 보호");
+            var dir = Path.Combine(BackupRoot, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            var entries = new List<Backup>(); int done = 0, fail = 0; var details = new List<string>();
+            foreach (var d in dirs)
+            {
+                try
+                {
+                    prog.Report("빈 폴더 정리: " + d);
+                    var p = Canon(d);
+                    if (!Roots().Any(r => CI.Equals(Canon(Path.GetDirectoryName(p)), r)) || !NoLink(p) || ProtectedPath(p)) throw new Exception("보호 경로");
+                    if (Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories).Any()) throw new Exception("파일이 생김 — 정리 안 함");
+                    var subs = Directory.EnumerateDirectories(p, "*", SearchOption.AllDirectories).ToList();
+                    if (subs.Any(s => (File.GetAttributes(s) & FileAttributes.ReparsePoint) != 0)) throw new Exception("연결 경로 포함");
+                    foreach (var s in new[] { p }.Concat(subs))
+                        entries.Add(new Backup { Kind = "빈 폴더", Path = s, BackupName = Guid.NewGuid().ToString("N"), Hive = "", View = "", State = "prepared" });
+                    Manifest(dir, entries);
+                    Directory.Delete(p, true);
+                    foreach (var e in entries.Where(x => x.State == "prepared")) e.State = "moved";
+                    Manifest(dir, entries);
+                    done++; details.Add("성공: 빈 폴더 " + p); Log(details.Last());
+                }
+                catch (Exception ex) { fail++; details.Add("실패: 빈 폴더 " + d + " / " + ex.Message); Log(details.Last()); }
+            }
+            return "빈 폴더 정리 성공 " + done + "개 / 실패 " + fail + "개\r\n백업: " + dir + "\r\n" + string.Join("\r\n", details);
+        }
+
+        /// <summary>"빈 폴더" 복원 허용 위치: 시작 메뉴·바탕 화면, 또는 주요 6곳 안(보호 경로 제외).</summary>
+        static bool EmptyDirRestoreOk(string dest)
+        {
+            return ShortcutDirs().Any(d => Under(dest, d)) || (Roots().Any(r => Under(dest, r)) && !ProtectedPath(dest));
+        }
+
         // ───────────────────────── 복원 ─────────────────────────
         static bool FileDestAllowed(string dest)
         {
@@ -791,7 +886,7 @@ namespace CleanUninstaller
                     if (e.Kind == "빈 폴더")
                     {
                         var dest = Canon(e.Path);
-                        if (!ShortcutDirs().Any(d => Under(dest, d))) throw new Exception("복원 경로 보호");
+                        if (!EmptyDirRestoreOk(dest)) throw new Exception("복원 경로 보호");
                         Directory.CreateDirectory(dest);
                     }
                     else if (e.Kind == "폴더")

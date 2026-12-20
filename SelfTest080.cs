@@ -37,6 +37,10 @@ namespace CleanUninstaller
 
         static string RunKey { get { return Engine.RunKeys[0]; } }
 
+        /// <summary>방금 만든 백업(같은 초에 여러 개가 생겨도 정확히 찾도록 이전 목록과 비교).</summary>
+        static Engine.BackupInfo NewBackup(HashSet<string> before) { return Engine.Backups().First(b => !before.Contains(b.Dir)); }
+        static HashSet<string> BackupDirs() { return new HashSet<string>(Engine.Backups().Select(b => b.Dir), StringComparer.OrdinalIgnoreCase); }
+
         /// <summary>Windows: 시작 프로그램 끄기·켜기, 끊어진 자동 실행 정리·복원, 흔적 검사의 끊어진 연결 등록, 다른 드라이브 보관, 잠긴 파일 재부팅 예약.</summary>
         internal static void V080Tests(Action<string> ok, StringBuilder log, List<App> apps)
         {
@@ -69,11 +73,12 @@ namespace CleanUninstaller
                 var ctx = Engine.Ctx.Build(owner, new List<App>()); string why;
                 Check(hits.All(h => Engine.Judge(h, ctx, out why) != Verdict.Blocked), "끊어진 항목 판정: 정리 가능");
                 Check(Engine.Judge(Startup.ToHit(il, owner), ctx, out why) == Verdict.Blocked && why.Contains("파일이 있음"), "정상 항목은 정리 대상 아님: " + why);
+                var b0 = BackupDirs();
                 var res = Engine.Cleanup(hits, Engine.Desktop(CancellationToken.None), new Progress<string>(_ => { }));
                 log.AppendLine("     " + res.Replace("\r\n", "\r\n     "));
                 Check(res.StartsWith("정리 성공 2개 / 실패 0개"), "끊어진 항목 2개 정리");
                 using (var b = Engine.Base(RegistryHive.CurrentUser, RegistryView.Registry64)) using (var k = b.OpenSubKey(RunKey)) Check(k.GetValue(vBroken) == null && k.GetValue(vLive) != null && !File.Exists(lnk), "끊어진 것만 사라짐");
-                var bk = Engine.Backups().First();
+                var bk = NewBackup(b0);
                 var rr = Engine.Restore(bk.Manifest, new Progress<string>(_ => { }));
                 Check(rr.StartsWith("복원 성공 2개 / 실패 0개"), "복원: " + rr);
                 using (var b = Engine.Base(RegistryHive.CurrentUser, RegistryView.Registry64)) using (var k = b.OpenSubKey(RunKey)) Check((k.GetValue(vBroken) as string) == "\"" + gone + "\" --tray" && File.Exists(lnk), "자동 실행 값·바로가기 그대로 되돌림");
@@ -122,13 +127,14 @@ namespace CleanUninstaller
                 Check(find(@"SOFTWARE\Classes\CLSID\" + clsidSys) == null && find(@"SOFTWARE\Classes\CLSID\" + clsidOther) == null, "Windows 파일·다른 폴더를 가리키는 것은 후보 아님");
                 Check(!rep.Hits.Any(h => h.Reason == "참조" && h.Path.Contains(clsid)), "정리 후보와 같은 조회 전용 줄이 중복되지 않음");
                 var pick = broken.Where(h => h.Path.Contains(tag) || h.Path.Contains(clsid) || h.Target == runV).ToList();
+                var b1 = BackupDirs();
                 var res = Engine.Cleanup(pick, Engine.Desktop(CancellationToken.None), new Progress<string>(_ => { }));
                 Check(res.StartsWith("정리 성공 " + pick.Count + "개 / 실패 0개"), "끊어진 연결 정리: " + res.Split('\r')[0]);
                 using (var b = Engine.Base(RegistryHive.CurrentUser, RegistryView.Registry64))
                 {
                     Check(b.OpenSubKey(keys[0]) == null && b.OpenSubKey(keys[3]) == null && b.OpenSubKey(keys[4]) == null && b.OpenSubKey(keys[1]) != null && b.OpenSubKey(keys[2]) != null, "끊어진 것만 지움(Windows·다른 폴더 것은 남음)");
                 }
-                var bk = Engine.Backups().First();
+                var bk = NewBackup(b1);
                 var rr = Engine.Restore(bk.Manifest, new Progress<string>(_ => { }));
                 using (var b = Engine.Base(RegistryHive.CurrentUser, RegistryView.Registry64))
                 using (var k = b.OpenSubKey(keys[0] + @"\InprocServer32"))
@@ -163,15 +169,17 @@ namespace CleanUninstaller
                 var rep = Engine.Scan(a, Engine.Desktop(CancellationToken.None), CancellationToken.None, new Progress<string>(_ => { }), false);
                 var h = rep.Hits.FirstOrDefault(x => x.Kind == "폴더" && string.Equals(x.Path, Engine.Canon(loc), StringComparison.OrdinalIgnoreCase));
                 Check(h != null && h.Allowed, "다른 드라이브 흔적도 정리 가능: " + (h == null ? "없음" : h.Verdict + " " + h.Why));
+                var b2 = BackupDirs();
                 var res = Engine.Cleanup(new List<Hit> { h }, Engine.Desktop(CancellationToken.None), new Progress<string>(_ => { }));
-                var bk = Engine.Backups().First();
+                var bk = NewBackup(b2);
                 string store = Path.Combine(other.Name, Engine.StoreName, Path.GetFileName(bk.Dir));
                 Check(res.StartsWith("정리 성공 1개") && !Directory.Exists(loc) && Directory.Exists(store) && Directory.EnumerateDirectories(store).Count() == 1, "그 드라이브 안 보관 위치로 이동: " + store);
                 Check(bk.Bytes >= 1, "백업 크기에 다른 드라이브 보관분 포함");
                 var rr = Engine.Restore(bk.Manifest, new Progress<string>(_ => { }));
                 Check(rr.StartsWith("복원 성공 1개") && File.Exists(Path.Combine(loc, "save.cfg")), "다른 드라이브에서 복원");
+                var b3 = BackupDirs();
                 Engine.Cleanup(new List<Hit> { h }, Engine.Desktop(CancellationToken.None), new Progress<string>(_ => { }));
-                var bk2 = Engine.Backups().First(); string store2 = Path.Combine(other.Name, Engine.StoreName, Path.GetFileName(bk2.Dir));
+                var bk2 = NewBackup(b3); string store2 = Path.Combine(other.Name, Engine.StoreName, Path.GetFileName(bk2.Dir));
                 Engine.DeleteBackup(bk2.Dir);
                 Check(!Directory.Exists(store2) && !Directory.Exists(bk2.Dir), "영구 삭제하면 다른 드라이브 보관분도 지움");
                 ok("N1 다른 드라이브(" + other.Name.TrimEnd('\\') + "): 그 드라이브 안으로 이동(복사 없음), 복원, 영구 삭제");
@@ -200,11 +208,11 @@ namespace CleanUninstaller
                 var rep = Engine.Scan(a, Engine.Desktop(CancellationToken.None), CancellationToken.None, new Progress<string>(_ => { }), false);
                 var h = rep.Hits.FirstOrDefault(x => x.Kind == "바로가기" && string.Equals(x.Path, Engine.Canon(lnk), StringComparison.OrdinalIgnoreCase));
                 Check(h != null && h.Allowed, "시험 바로가기 후보");
-                string res;
+                string res; var b4 = BackupDirs();
                 using (new FileStream(lnk, FileMode.Open, FileAccess.Read, FileShare.None))
                     res = Engine.Cleanup(new List<Hit> { h }, Engine.Desktop(CancellationToken.None), new Progress<string>(_ => { }));
                 log.AppendLine("     " + res.Replace("\r\n", "\r\n     "));
-                var bk = Engine.Backups().First();
+                var bk = NewBackup(b4);
                 Check(res.Contains("예약:") && File.Exists(lnk) && Engine.IsPending(Engine.Canon(lnk)) && bk.Pending == 1 && bk.State.StartsWith("재부팅 대기"), "사용 중 → 재부팅 이동 예약, 백업 관리에 재부팅 대기 표시");
                 ThrowsAny(() => Engine.DeleteBackup(bk.Dir), "예약이 남은 백업은 영구 삭제 거부");
                 var rr = Engine.Restore(bk.Manifest, new Progress<string>(_ => { }));

@@ -11,7 +11,7 @@ namespace CleanUninstaller
     partial class MainForm
     {
         int[] userCols; // null이면 자동
-        bool fitting, colsReady;
+        bool fitting, colsReady; int fitClient = -1;
 
         internal static int[] AutoWidths(int client, int[] contentWidths, int nameMin)
         {
@@ -41,7 +41,7 @@ namespace CleanUninstaller
                     foreach (var it in items) if (i < it.SubItems.Count && it.SubItems[i].Text.Length > 0) w = Math.Max(w, TextRenderer.MeasureText(it.SubItems[i].Text, lv.Font).Width + pad);
                     widths[i] = Math.Min(w, (int)(260 * k));
                 }
-                int client = lv.ClientSize.Width; // 세로 스크롤바를 뺀 너비
+                int client = lv.ClientSize.Width; fitClient = client; // 세로 스크롤바를 뺀 너비
                 var r = AutoWidths(client, widths, (int)(200 * k));
                 for (int i = 0; i < r.Length; i++) if (lv.Columns[i].Width != r[i]) lv.Columns[i].Width = r[i];
             }
@@ -53,7 +53,7 @@ namespace CleanUninstaller
         void HookColumns()
         {
             if (colsReady) return; colsReady = true;
-            lv.Resize += (s, e) => FitColumns();
+            lv.Resize += (s, e) => { if (lv.ClientSize.Width != fitClient && lv.Visible) FitColumns(); }; // 너비가 바뀔 때만(스크롤바 표시 변화로 되풀이되지 않게)
             lv.ColumnWidthChanged += (s, e) =>
             {
                 if (fitting) return;

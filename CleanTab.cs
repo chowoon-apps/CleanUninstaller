@@ -16,7 +16,7 @@ namespace CleanUninstaller
         Button cScan, cClean, cDetail;
         List<CleanCat> cats = Cleaner.Categories();
         readonly Dictionary<string, bool> cChecked = new Dictionary<string, bool>();
-        bool cFilling;
+        bool cFilling, cReady; // cReady: 목록 창이 만들어진 뒤에만 채움(체크 상자 목록을 창 생성 전에 채우면 생성 중 체크 알림 때문에 멈출 수 있음 — 0.6.2 백업 관리 창과 같은 문제)
 
         void BuildCleanTab()
         {
@@ -30,7 +30,8 @@ namespace CleanUninstaller
             top.Controls.AddRange(new Control[] { cScan, cClean, cDetail, cSummary });
             cList = new ListView { Dock = DockStyle.Fill, View = View.Details, CheckBoxes = true, FullRowSelect = true, HideSelection = false, MultiSelect = false, ShowItemToolTips = true };
             cList.Columns.Add("항목", 230); cList.Columns.Add("크기", 90, HorizontalAlignment.Right); cList.Columns.Add("파일", 70, HorizontalAlignment.Right); cList.Columns.Add("정리 방법", 170); cList.Columns.Add("설명", 520);
-            cList.ItemChecked += (s, e) => { if (cFilling) return; var c = (CleanCat)e.Item.Tag; cChecked[c.Id] = e.Item.Checked; CleanStatus(); };
+            cList.HandleCreated += (s, e) => cList.BeginInvoke(new Action(() => { cReady = true; FillClean(); }));
+            cList.ItemChecked += (s, e) => { if (cFilling || !cReady) return; var c = (CleanCat)e.Item.Tag; cChecked[c.Id] = e.Item.Checked; CleanStatus(); };
             cList.SelectedIndexChanged += (s, e) => cDetail.Enabled = cList.SelectedItems.Count == 1 && ((CleanCat)cList.SelectedItems[0].Tag).Files.Count > 0;
             cList.DoubleClick += (s, e) => CleanDetail();
             cScan.Click += async (s, e) => await ScanClean();
@@ -45,6 +46,7 @@ namespace CleanUninstaller
 
         void FillClean()
         {
+            if (!cReady) { CleanStatus(); return; }
             cFilling = true;
             try
             {

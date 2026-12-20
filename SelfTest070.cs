@@ -64,10 +64,10 @@ namespace CleanUninstaller
                 string old1 = Path.Combine(temp, "old.tmp"), fresh = Path.Combine(temp, "new.tmp"), sub = Path.Combine(temp, "sub"), old2 = Path.Combine(sub, "old2.log"), locked = Path.Combine(temp, "locked.tmp"), own = Path.Combine(temp, "CleanUninstaller-update.tmp"), ro = Path.Combine(temp, "readonly.tmp");
                 Directory.CreateDirectory(sub);
                 foreach (var f in new[] { old1, fresh, old2, locked, own, ro }) File.WriteAllText(f, new string('x', 1000));
-                File.SetAttributes(ro, FileAttributes.ReadOnly);
                 string outFile = Path.Combine(outside, "keep.tmp"); File.WriteAllText(outFile, "keep");
                 foreach (var f in new[] { old1, old2, locked, own, ro, outFile }) AgeC(f, 3);
                 AgeC(sub, 3);
+                File.SetAttributes(ro, FileAttributes.ReadOnly); // 나이를 바꾼 뒤에(읽기 전용이면 시각 변경 불가)
                 string link = Path.Combine(temp, "link");
                 var mk = Process.Start(new ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + outside + "\"") { UseShellExecute = false, CreateNoWindow = true }); mk.WaitForExit();
                 Check(Directory.Exists(link), "시험용 연결 경로(정션) 만들기");

@@ -31,6 +31,7 @@ Windows 11 x64용 한글 프로그램 제거 도구입니다. Geek Uninstaller�
 | `Remove.cs` | 제거 흐름(제거 방식 창, 일괄 정밀 제거) |
 | `Clean.cs`, `CleanTab.cs` | [PC 정리] 탭: 정리 항목 검사·정리(휴지통 이동 포함) |
 | `Columns.cs` | 목록 열 너비 자동 맞춤 |
+| `Force.cs` | 강제 제거(제거 프로그램 없이, 실행 중 프로세스 종료·마지막에 등록 정보 제거) |
 | `Startup.cs`, `StartupTab.cs` | [시작 프로그램] 탭(끄기·켜기), 끊어진 자동 실행·연결 등록 찾기, 재부팅 이동 예약 |
 | `FolderAnalysis.cs` | 폴더 분석(조회 전용): 용량·큰 파일·캐시 후보·TXT 보고서 |
 | `FolderTab.cs` | [폴더 분석] 탭 화면, 바탕 화면 바로가기 |

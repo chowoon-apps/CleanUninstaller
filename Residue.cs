@@ -264,7 +264,8 @@ namespace CleanUninstaller
             why = null;
             if (c.A.Protected) why = "조회 전용 (보호 항목 또는 수동 흔적 검사)";
             else if (c.A.Store) why = "스토어 앱은 Windows 정상 제거만 지원";
-            else if (c.Present) why = "설치 등록이 아직 남아 있음 — 먼저 정상 제거한 뒤 다시 검사";
+            else if (c.A.ForceMode && c.A.Msi) why = "MSI 프로그램은 강제 제거하지 않음 — Windows 설치 관리자 정보가 꼬일 수 있음";
+            else if (c.Present && !c.A.ForceMode) why = "설치 등록이 아직 남아 있음 — 먼저 정상 제거한 뒤 다시 검사(제거 프로그램이 없거나 고장 났으면 [강제 제거])";
             else if (c.Twin != null) why = "같은 이름의 프로그램이 설치되어 있음(" + c.Twin + ") — 목록에서 정상 제거하세요";
             return why != null;
         }
@@ -400,6 +401,7 @@ namespace CleanUninstaller
                 case "서비스": return JudgeService(h.Path.Substring(h.Path.LastIndexOf('\\') + 1), c, out why);
                 case "등록 정보":
                     if (!CanRemoveRegistration(h.Owner) || h.Path != h.Owner.Key) return Block(out why, "등록 정보 조건 불충족");
+                    if (h.Owner.ForceMode) { why = "안전: 강제 제거 — 다른 흔적을 모두 정리한 뒤 마지막에 등록 정보 제거(앞 항목이 실패하면 남겨 둠)"; return Verdict.Safe; }
                     why = h.Owner.Orphan ? "확인 필요: 삭제 의심 등록 정보" : "확인 필요: 등록 정보만 제거"; return Verdict.Confirm;
                 default: why = h.Why.Length > 0 ? h.Why : "조회 전용"; return Verdict.Blocked;
             }
@@ -588,8 +590,8 @@ namespace CleanUninstaller
                 catch { r.Errors++; }
             }
 
-            if (force && !a.Protected && !a.Hidden && !a.Msi && !a.Store && a.Orphan && Present(a))
-                add("등록 정보", a.Key, "삭제 의심 등록 정보", a.Hive, a.View, null);
+            if (force && !a.Protected && !a.Hidden && !a.Msi && !a.Store && (a.Orphan || a.ForceMode) && Present(a))
+                add("등록 정보", a.Key, a.ForceMode ? "강제 제거 등록 정보" : "삭제 의심 등록 정보", a.Hive, a.View, null);
 
             if (extra != null) foreach (var h in extra) add(h.Kind, h.Path, h.Reason, h.Hive, h.View, h.Target);
             // 판정
@@ -705,7 +707,7 @@ namespace CleanUninstaller
 
         static int Order(Hit h)
         {
-            switch (h.Kind) { case "서비스": return 0; case "바로가기": return 1; case "파일": return 2; case "폴더": return 3; default: return 4; }
+            switch (h.Kind) { case "서비스": return 0; case "바로가기": return 1; case "파일": return 2; case "폴더": return 3; case "등록 정보": return 5; default: return 4; }
         }
 
         static void CheckTree(string root)
@@ -739,6 +741,8 @@ namespace CleanUninstaller
                 try
                 {
                     prog.Report("백업/정리: " + h.Path);
+                    // P2-F: 강제 제거는 등록 정보를 마지막에 지우되, 앞 항목이 하나라도 실패하면 남겨 둠(목록에 남아 다시 시도 가능)
+                    if (h.Kind == "등록 정보" && h.Owner.ForceMode && fail > 0) { details.Add("남겨 둠: 등록 정보 " + h.Path + " — 앞 항목 " + fail + "개 실패, 목록에 남겨 다시 시도할 수 있게 함"); Log(details.Last()); continue; }
                     Ctx c; if (!ctxs.TryGetValue(h.Owner, out c)) ctxs[h.Owner] = c = Ctx.Build(h.Owner, apps);
                     else c.Running = RunningImages();
                     string why; if (Judge(h, c, out why) == Verdict.Blocked) throw new Exception("재검증 실패: " + why);

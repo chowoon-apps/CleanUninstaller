@@ -56,7 +56,8 @@ namespace CleanUninstaller
                 V070RuleTests(ok);
                 V071RuleTests(ok);
                 V080RuleTests(ok);
-                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); OrphanTests(ok, log, apps); V060FixtureTests(ok, log, apps); V060BatchTests(ok, log); V062FixtureTests(ok, log, apps); ok("(시작) U4 제거 중 흔적 시험"); V062TraceTests(ok, log); ok("(시작) B1 정확도 시험"); BenchTests(ok, log); ok("(시작) PC 정리 시험"); V070CleanTests(ok, log); ok("(시작) 캐시 정리 시험"); V071CacheTests(ok, log); ok("(시작) 0.8.0 시험"); V080Tests(ok, log, apps); }
+                V090RuleTests(ok);
+                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); OrphanTests(ok, log, apps); V060FixtureTests(ok, log, apps); V060BatchTests(ok, log); V062FixtureTests(ok, log, apps); ok("(시작) U4 제거 중 흔적 시험"); V062TraceTests(ok, log); ok("(시작) B1 정확도 시험"); BenchTests(ok, log); ok("(시작) PC 정리 시험"); V070CleanTests(ok, log); ok("(시작) 캐시 정리 시험"); V071CacheTests(ok, log); ok("(시작) 0.8.0 시험"); V080Tests(ok, log, apps); ok("(시작) 강제 제거 시험"); V090ForceTests(ok, log); }
                 else log.AppendLine("INFO 정리·복원 시험 생략 (CU_SELFTEST_FIXTURES=1 일 때만 실행)");
 
                 using (var f = new MainForm()) { var h = f.Handle; Check(f.Text == AppInfo.Title, "창 제목"); }

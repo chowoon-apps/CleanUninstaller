@@ -68,13 +68,26 @@ namespace CleanUninstaller
                 {
                     var trace = precise && !a.Store ? UninstallTrace.Begin() : null;
                     var exit = await Run("제거 프로그램 실행 중: " + a.Name, false, (t, p) => RunUninstall(a, batch, trace));
-                    if (exit != 0 && exit != 3010 && exit != 1641) { Info("제거 종료 코드: " + exit + "\r\n추가 정리는 자동 실행하지 않습니다."); continue; }
+                    if (exit != 0 && exit != 3010 && exit != 1641)
+                    {
+                        // P2-F: 제거 프로그램이 실패했고 아직 목록에 있으면 강제 제거를 제안(취소한 경우는 [아니요])
+                        if (!a.Store && Engine.Present(a) && Engine.ForceBlock(a) == null)
+                            await ForceRemove(a, "제거 프로그램이 종료 코드 " + exit + "로 끝났고 프로그램이 아직 목록에 있습니다.\r\n제거를 직접 취소하셨다면 [아니요]를 누르세요.");
+                        else Info("제거 종료 코드: " + exit + "\r\n추가 정리는 자동 실행하지 않습니다.");
+                        continue;
+                    }
                     if (exit == 3010 || exit == 1641) { Info("재부팅이 필요한 상태입니다. 재부팅 뒤 잔여물을 확인하세요."); continue; }
                     await Reload();
                     if (!a.Store && precise) { await RemoveChildren(a, batch); await Inspect(a, false, true, trace); }
                     else Info("일반 제거 종료 코드: " + exit + "\r\n설치 목록을 갱신했습니다.");
                 }
-                catch (Exception e) { Engine.Log(e.ToString()); Info("제거 오류: " + e.Message); }
+                catch (Exception e)
+                {
+                    Engine.Log(e.ToString());
+                    // P2-F: 제거 프로그램을 실행할 수 없으면(파일 없음 등) 강제 제거를 제안
+                    if (!busy && !a.Store && Engine.Present(a) && Engine.ForceBlock(a) == null) await ForceRemove(a, "제거 프로그램을 실행할 수 없습니다: " + e.Message);
+                    else Info("제거 오류: " + e.Message);
+                }
             }
             await Reload();
         }

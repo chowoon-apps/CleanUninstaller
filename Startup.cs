@@ -29,8 +29,8 @@ namespace CleanUninstaller
                 var list = k == null ? null : k.GetValue("PendingFileRenameOperations") as string[];
                 if (list == null) return false;
                 var keep = new List<string>(); bool removed = false;
-                for (int i = 0; i + 1 < list.Length; i += 2)
-                    if (CI.Equals(list[i], @"\??\" + src)) removed = true; else { keep.Add(list[i]); keep.Add(list[i + 1]); }
+                for (int i = 0; i < list.Length; i++)
+                    if (!removed && CI.Equals(list[i], @"\??\" + src) && i + 1 < list.Length) { removed = true; i++; } else keep.Add(list[i]);
                 if (!removed) return false;
                 if (keep.Count == 0) k.DeleteValue("PendingFileRenameOperations", false); else k.SetValue("PendingFileRenameOperations", keep.ToArray(), RegistryValueKind.MultiString);
                 return true;
@@ -43,8 +43,14 @@ namespace CleanUninstaller
             using (var b = Base(RegistryHive.LocalMachine, RegistryView.Registry64)) using (var k = b.OpenSubKey(SessionManager))
             {
                 var list = k == null ? null : k.GetValue("PendingFileRenameOperations") as string[];
-                return list != null && list.Where((x, i) => i % 2 == 0).Any(x => CI.Equals(x, @"\??\" + src));
+                return list != null && list.Any(x => CI.Equals(x, @"\??\" + src));
             }
+        }
+
+        internal static List<string> PendingList()
+        {
+            using (var b = Base(RegistryHive.LocalMachine, RegistryView.Registry64)) using (var k = b.OpenSubKey(SessionManager))
+                return ((k == null ? null : k.GetValue("PendingFileRenameOperations") as string[]) ?? new string[0]).ToList();
         }
 
         /// <summary>재부팅이 지나 예약 이동이 끝난 항목을 "moved"로 바꿉니다. 바뀌면 true.</summary>

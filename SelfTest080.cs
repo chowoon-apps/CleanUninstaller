@@ -213,7 +213,9 @@ namespace CleanUninstaller
                     res = Engine.Cleanup(new List<Hit> { h }, Engine.Desktop(CancellationToken.None), new Progress<string>(_ => { }));
                 log.AppendLine("     " + res.Replace("\r\n", "\r\n     "));
                 var bk = NewBackup(b4);
-                Check(res.Contains("예약:") && File.Exists(lnk) && Engine.IsPending(Engine.Canon(lnk)) && bk.Pending == 1 && bk.State.StartsWith("재부팅 대기"), "사용 중 → 재부팅 이동 예약, 백업 관리에 재부팅 대기 표시");
+                bool pend = Engine.IsPending(Engine.Canon(lnk));
+                if (!pend) log.AppendLine("     재부팅 예약 목록: " + string.Join(" | ", Engine.PendingList().Take(20)));
+                Check(res.Contains("예약:") && File.Exists(lnk) && pend && bk.Pending == 1 && bk.State.StartsWith("재부팅 대기"), "사용 중 → 재부팅 이동 예약, 백업 관리에 재부팅 대기 표시: 파일 " + File.Exists(lnk) + ", 예약 목록 " + pend + ", 대기 " + bk.Pending + ", 상태 " + bk.State);
                 ThrowsAny(() => Engine.DeleteBackup(bk.Dir), "예약이 남은 백업은 영구 삭제 거부");
                 var rr = Engine.Restore(bk.Manifest, new Progress<string>(_ => { }));
                 Check(rr.StartsWith("복원 성공 1개") && !Engine.IsPending(Engine.Canon(lnk)) && File.Exists(lnk), "복원 = 예약 취소(파일은 제자리): " + rr.Split('\r')[0]);

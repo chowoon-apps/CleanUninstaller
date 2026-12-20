@@ -296,7 +296,7 @@ namespace CleanUninstaller
             if (vendorChild) ev.Add("제작사\\제품 폴더");
             else if (full) ev.Add("제품명 일치");
             else if (sh) ev.Add("제품명 일부(제작사 제외) 일치");
-            ev.Add("설치 등록 없음");
+            ev.Add(c.A.ForceMode ? "강제 제거 중" : "설치 등록 없음");
             if (root != null && !userData && (full || vendorChild || (registered && sh))) { why = "안전: " + string.Join(", ", ev); return Verdict.Safe; }
             why = "확인 필요: " + string.Join(", ", ev) + (registered && !full && !sh ? " — 폴더 이름이 제품명과 다름" : "") + (userData && (full || vendorChild || sh) ? " — 사용자 데이터 폴더(설정·저장 파일이 있을 수 있음)" : "") + (root == null ? " — 주요 앱 폴더 밖" : "");
             return Verdict.Confirm;
@@ -312,7 +312,7 @@ namespace CleanUninstaller
             if (!Movable(f)) return Block(out why, "이동식·네트워크 드라이브 — 안전한 격리 이동 미지원");
             var other = c.UsedByOther(f, true); if (other != null) return Block(out why, "다른 프로그램이 사용 중: " + other);
             if (c.RunningUnder(f, true) != null) return Block(out why, "실행 중");
-            why = "확인 필요: 제거 전 등록된 제거/아이콘 파일, 설치 등록 없음";
+            why = "확인 필요: 제거 전 등록된 제거/아이콘 파일, " + (c.A.ForceMode ? "강제 제거 중" : "설치 등록 없음");
             return Verdict.Confirm;
         }
 
@@ -348,11 +348,11 @@ namespace CleanUninstaller
             if (parts.Length == 3)
             {
                 if (c.VendorKey.Length >= 3 && Norm(parts[1]) == c.VendorKey && (c.Full.Contains(last) || c.Short.Contains(last)))
-                { why = "안전: 제작사\\제품 키, 설치 등록 없음"; return Verdict.Safe; }
+                { why = "안전: 제작사\\제품 키, " + (c.A.ForceMode ? "강제 제거 중" : "설치 등록 없음"); return Verdict.Safe; }
                 return Block(out why, "제작사 이름 불일치");
             }
             if (c.Others.Any(o => Vendor(o.Publisher) == last)) return Block(out why, "다른 프로그램의 제작사 키");
-            if (c.Full.Contains(last)) { why = "안전: 제품명 키, 설치 등록 없음"; return Verdict.Safe; }
+            if (c.Full.Contains(last)) { why = "안전: 제품명 키, " + (c.A.ForceMode ? "강제 제거 중" : "설치 등록 없음"); return Verdict.Safe; }
             if (c.Short.Contains(last)) { why = "확인 필요: 제품명 일부 일치 키"; return Verdict.Confirm; }
             return Block(out why, "이름 불일치");
         }

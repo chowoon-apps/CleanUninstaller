@@ -53,7 +53,8 @@ namespace CleanUninstaller
                 FolderAnalysisTests(ok, log);
                 V060RuleTests(ok);
                 V062RuleTests(ok);
-                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); OrphanTests(ok, log, apps); V060FixtureTests(ok, log, apps); V060BatchTests(ok, log); V062FixtureTests(ok, log, apps); ok("(시작) U4 제거 중 흔적 시험"); V062TraceTests(ok, log); ok("(시작) B1 정확도 시험"); BenchTests(ok, log); }
+                V070RuleTests(ok);
+                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); OrphanTests(ok, log, apps); V060FixtureTests(ok, log, apps); V060BatchTests(ok, log); V062FixtureTests(ok, log, apps); ok("(시작) U4 제거 중 흔적 시험"); V062TraceTests(ok, log); ok("(시작) B1 정확도 시험"); BenchTests(ok, log); ok("(시작) PC 정리 시험"); V070CleanTests(ok, log); }
                 else log.AppendLine("INFO 정리·복원 시험 생략 (CU_SELFTEST_FIXTURES=1 일 때만 실행)");
 
                 using (var f = new MainForm()) { var h = f.Handle; Check(f.Text == AppInfo.Title, "창 제목"); }
@@ -179,7 +180,7 @@ namespace CleanUninstaller
         static string Lnk { get { return Path.Combine(LinkDir, "Residue Probe.lnk"); } }
         const string RegKey = @"SOFTWARE\" + TVendor + @"\Residue Probe";
 
-        static bool IsAdmin()
+        internal static bool IsAdmin()
         {
             using (var id = System.Security.Principal.WindowsIdentity.GetCurrent())
                 return new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
@@ -986,7 +987,8 @@ namespace CleanUninstaller
                     f.ShotData(apps, items);
                     Snap(f, Path.Combine(dir, "1-main-programs" + sfx + ".png"));
                     f.ShowTab(1); Snap(f, Path.Combine(dir, "2-main-orphans" + sfx + ".png")); n++; clipCheck(f, "2-main-orphans" + sfx);
-                    f.ShowTab(2); Snap(f, Path.Combine(dir, "3-main-folders" + sfx + ".png")); n++; clipCheck(f, "3-main-folders" + sfx);
+                    f.ShowTab(3); Snap(f, Path.Combine(dir, "3-main-folders" + sfx + ".png")); n++; clipCheck(f, "3-main-folders" + sfx);
+                    f.ShowCleanSample(); f.ShowTab(2); Snap(f, Path.Combine(dir, "3b-main-clean" + sfx + ".png")); n++; clipCheck(f, "3b-main-clean" + sfx);
                     f.Close();
                 }
                 using (var f = new ResultForm(owner, rep, true, false, tiers)) { shot(f, "4-result-single"); f.Close(); }

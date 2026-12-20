@@ -8,9 +8,9 @@
     <Nullable>disable</Nullable>
     <RootNamespace>CleanUninstaller</RootNamespace>
     <AssemblyName>CleanUninstaller</AssemblyName>
-    <Version>0.6.2</Version>
-    <AssemblyVersion>0.6.2.0</AssemblyVersion>
-    <FileVersion>0.6.2.0</FileVersion>
+    <Version>0.7.0</Version>
+    <AssemblyVersion>0.7.0.0</AssemblyVersion>
+    <FileVersion>0.7.0.0</FileVersion>
     <Product>CleanUninstaller</Product>
     <AssemblyTitle>CleanUninstaller</AssemblyTitle>
     <Company>CleanUninstaller</Company>
@@ -44,6 +44,10 @@
     <Compile Include="Trace.cs" />
     <Compile Include="Remove.cs" />
     <Compile Include="SelfTest062.cs" />
+    <Compile Include="Columns.cs" />
+    <Compile Include="Clean.cs" />
+    <Compile Include="CleanTab.cs" />
+    <Compile Include="SelfTest070.cs" />
   </ItemGroup>
 
   <ItemGroup>

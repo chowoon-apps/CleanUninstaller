@@ -57,8 +57,14 @@ namespace CleanUninstaller
     {
         internal sealed class Known
         {
-            public Regex Name; public AdviceLevel Level; public string What, Effect;
-            public Known(string re, AdviceLevel l, string what, string effect) { Name = new Regex(re, RegexOptions.IgnoreCase); Level = l; What = what; Effect = effect; }
+            public Regex Name; public AdviceLevel Level; public string What, Effect; public Regex Vendor; public string VendorText;
+            public Known(string re, AdviceLevel l, string what, string effect, string vendor = null, string vendorText = null)
+            {
+                Name = new Regex(re, RegexOptions.IgnoreCase); Level = l; What = what; Effect = effect;
+                // 보통의 게시자: 지정하지 않으면 설명이 Microsoft·Windows로 시작하는 항목은 Microsoft
+                if (vendor == null && (what.StartsWith("Microsoft") || what.StartsWith("Windows"))) { vendor = "Microsoft"; vendorText = "Microsoft"; }
+                if (vendor != null) { Vendor = new Regex(vendor, RegexOptions.IgnoreCase); VendorText = vendorText ?? vendor; }
+            }
         }
 
         /// <summary>내장 설명표: 누구나 확인할 수 있는, 시간이 지나도 바뀌지 않는 설명만 적습니다.</summary>
@@ -74,9 +80,9 @@ namespace CleanUninstaller
             new Known(@"Update Health Tools|Windows PC Health Check", AdviceLevel.Keep, "Windows 업데이트 관련 Microsoft 도구입니다.", "Windows 업데이트 확인 기능 일부가 동작하지 않을 수 있음, 다시 설치될 수 있음"),
             new Known(@"Windows (Software Development Kit|SDK)|Windows Driver Kit", AdviceLevel.Keep, "Windows 개발 도구(SDK) — 프로그램을 만들 때 쓰는 개발용 구성요소입니다.", "개발 도구(Visual Studio 등)로 빌드가 안 될 수 있음"),
             new Known(@"^(?!.*(Booster|Easy|Updater|Genius|Talent|Doctor|Fix|Checker|Cleaner)).*(Chipset|\bDrivers?\b|드라이버)", AdviceLevel.Never, "장치 드라이버 — 하드웨어(칩셋·그래픽·소리·네트워크 등)를 Windows가 쓰게 해 줍니다.", "해당 장치가 동작하지 않거나 성능이 떨어질 수 있음"),
-            new Known(@"^Python Launcher", AdviceLevel.Keep, "Python 실행 도우미(py 명령) — 설치된 Python 버전을 골라 실행해 줍니다.", "py 명령과 .py 파일 더블 클릭 실행이 안 될 수 있음"),
+            new Known(@"^Python Launcher", AdviceLevel.Keep, "Python 실행 도우미(py 명령) — 설치된 Python 버전을 골라 실행해 줍니다.", "py 명령과 .py 파일 더블 클릭 실행이 안 될 수 있음", "Python Software Foundation", "Python Software Foundation"),
             new Known(@"Vulkan Run ?Time|OpenAL|PhysX", AdviceLevel.Keep, "게임용 공용 구성요소(그래픽·소리·물리 처리)입니다.", "이 구성요소를 쓰는 게임이 실행되지 않을 수 있음"),
-            new Known(@"^Java( \d+)?( Update \d+)?( \(64-bit\))?$|Java\(TM\)|Java SE Runtime", AdviceLevel.IfUnused, "Java 실행 환경 — Java로 만든 프로그램(일부 게임 서버·도구)을 실행할 때 필요합니다.", "Java 프로그램을 쓰지 않으면 영향 없음, 필요하면 다시 설치"),
+            new Known(@"^Java( \d+)?( Update \d+)?( \(64-bit\))?$|Java\(TM\)|Java SE Runtime", AdviceLevel.IfUnused, "Java 실행 환경 — Java로 만든 프로그램(일부 게임 서버·도구)을 실행할 때 필요합니다.", "Java 프로그램을 쓰지 않으면 영향 없음, 필요하면 다시 설치", "Oracle|Sun Microsystems", "Oracle"),
         };
 
         internal static Known Lookup(string name) { return Table.FirstOrDefault(k => k.Name.IsMatch(name ?? "")); }
@@ -120,6 +126,28 @@ namespace CleanUninstaller
             if (AppIcons.ParseSpec(a.Icon, out p, out i) && p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(p) && !IsWindows(p)) return p;
             var main = AppIcons.MainExe(a); if (main.Length > 0) return main;
             var cmd = Engine.Exe(a.Command); if (cmd.Length > 0 && File.Exists(cmd) && !IsWindows(cmd)) return cmd;
+            return MsiPackage(a);
+        }
+
+        /// <summary>U5b: MSI 프로그램이 Windows에 보관한 설치 파일(C:\Windows\Installer\*.msi). 없으면 빈 문자열.</summary>
+        internal static string MsiPackage(App a)
+        {
+            string id = a.Key.Length > 0 ? a.Key.Substring(a.Key.LastIndexOf('\\') + 1) : "";
+            string packed = AppIcons.PackedGuid(id); if (packed.Length == 0) return "";
+            try
+            {
+                using (var b = Engine.Base(RegistryHive.LocalMachine, RegistryView.Registry64))
+                using (var ud = b.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData"))
+                    if (ud != null)
+                        foreach (var sid in ud.GetSubKeyNames())
+                            using (var k = ud.OpenSubKey(sid + @"\Products\" + packed + @"\InstallProperties"))
+                            {
+                                if (k == null) continue;
+                                var p = Engine.Canon(Environment.ExpandEnvironmentVariables(Engine.S(k, "LocalPackage")));
+                                if (p.Length > 0 && File.Exists(p) && p.EndsWith(".msi", StringComparison.OrdinalIgnoreCase)) return p;
+                            }
+            }
+            catch { }
             return "";
         }
 
@@ -166,7 +194,7 @@ namespace CleanUninstaller
             string date = a.Date; if (Regex.IsMatch(date ?? "", @"^\d{8}$")) date = date.Substring(0, 4) + "-" + date.Substring(4, 2) + "-" + date.Substring(6, 2);
             fact("설치 날짜", date);
             fact("마지막 실행", days < 0 ? "기록 없음" : LastRun.Text(a.LastRun) + " (" + (days == 0 ? "오늘" : days + "일 전") + ", " + a.LastRunSource + ")");
-            fact("디지털 서명", sign + (who.Length > 0 ? " — " + who : "") + (d.SignFile.Length > 0 ? " (" + Path.GetFileName(d.SignFile) + ")" : ""));
+            fact("디지털 서명", sign + (who.Length > 0 ? " — " + who : "") + (d.SignFile.Length > 0 ? " (" + (d.SignFile.EndsWith(".msi", StringComparison.OrdinalIgnoreCase) ? "보관된 설치 파일 " : "") + Path.GetFileName(d.SignFile) + ")" : ""));
             fact("분류", a.Category + (a.Msi ? " · MSI 설치" : "") + (a.Store ? " · 스토어 앱" : ""));
             fact("설치 위치", a.Location.Length > 0 ? a.Location + " (" + Engine.State(a.Location) + ")" : "");
             if (runHere.Count > 0) fact("지금 실행 중", string.Join(", ", runHere.Take(5)));
@@ -178,7 +206,14 @@ namespace CleanUninstaller
                 d.Level = known.Level; d.Headline = known.What; d.Effect = known.Effect;
                 if (known.Level == AdviceLevel.Keep) d.Reasons.Add("공용 구성요소라 다른 프로그램이 쓰고 있는지 밖에서 정확히 알 수 없음 — 지울 이익(용량)보다 위험이 큼");
                 if (known.Name.ToString().StartsWith("^Python") && !apps.Any(x => Regex.IsMatch(x.Name, @"^Python \d"))) { d.Level = AdviceLevel.IfUnused; d.Reasons.Add("이 PC에 Python 본체가 보이지 않음 — Python을 쓰지 않으면 지워도 됨"); d.Effect = "Python을 쓰지 않으면 영향 없음"; }
-                if (a.Publisher.IndexOf("Microsoft", StringComparison.OrdinalIgnoreCase) < 0 && known.What.StartsWith("Microsoft") ) d.Reasons.Add("주의: 이름은 Microsoft 구성요소인데 게시자가 Microsoft가 아님 — 인터넷 검색으로 확인 권장");
+                // U5b: 이름만 맞고 게시자가 없거나 다르면, 이름만으로 판단했다는 것을 밝힘(흉내 낸 이름일 가능성)
+                if (a.Publisher.Length == 0)
+                {
+                    d.Headline = "이름으로 보면: " + d.Headline;
+                    d.Reasons.Add("주의: 게시자 정보가 없어 이름만으로 판단함 — 진짜 구성요소인지 확인 못 함([인터넷 검색]·[AI에게 물어볼 질문 복사]로 확인 권장)");
+                }
+                else if (known.Vendor != null && !known.Vendor.IsMatch(a.Publisher))
+                    d.Reasons.Add("주의: 이름은 " + known.VendorText + " 구성요소인데 게시자가 " + known.VendorText + "가 아님(" + a.Publisher + ") — 인터넷 검색으로 확인 권장");
             }
             else if (a.Protected) { d.Level = AdviceLevel.Never; d.Headline = "Windows·공용 구성요소로 보호된 항목입니다."; d.Effect = "Windows나 다른 프로그램이 동작하지 않을 수 있음"; d.Reasons.Add("CleanUninstaller는 보호 항목을 제거하지 않습니다(Windows 설정의 앱 목록에서도 신중히)."); }
             else if (a.Orphan) { d.Level = AdviceLevel.Remove; d.Headline = "프로그램 파일이 이미 없고 목록에만 남아 있습니다."; d.Effect = "실제 파일이 없어 영향 없음"; d.Reasons.Add("설치 위치·아이콘·제거 프로그램 파일이 모두 없음 → [목록에서만 제거] 또는 [강제 제거]로 남은 흔적을 정리할 수 있음"); }

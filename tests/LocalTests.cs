@@ -35,6 +35,7 @@ namespace CleanUninstaller
             T("자체 검사의 0.2.0 흔적 판별", () => SelfTest.LeftoverTests(_ => { }));
             T("0.6.0 규칙(결과 합치기·upc_r2.ini·이름 표·ROT13·추천 단계)", () => SelfTest.V060RuleTests(x => Console.WriteLine("     " + x)));
             T("0.6.2 규칙(아이콘 크기·MSI 키·제거 중 임시 폴더 이름·삭제 판단 카드)", () => SelfTest.V062RuleTests(x => Console.WriteLine("     " + x)));
+            T("0.7.0 규칙(열 너비·판단 카드 보강·PC 정리)", () => SelfTest.V070RuleTests(x => Console.WriteLine("     " + x)));
             T("제작사·제품명·버전 정렬 판별", () =>
             {
                 // 경로 관련 항목(RegisteredOk 등)은 Windows 폴더 구조가 필요해 빌드 서버에서만 확인합니다.

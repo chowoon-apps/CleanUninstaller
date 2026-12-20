@@ -18,7 +18,9 @@ namespace CleanUninstaller
             Check(Engine.ForceBlock(new App { Name = "x", Store = true }) != null, "스토어 앱 강제 제거 막음");
             Check(Engine.ForceBlock(new App { Name = "x", Hidden = true }) != null, "하위 구성요소 강제 제거 막음");
             Check((Engine.ForceBlock(new App { Name = "x", Msi = true }) ?? "").Contains("문제 해결사"), "MSI는 막고 대안 안내");
-            ok("P2-F 강제 제거 대상 규칙: 보호 항목·스토어 앱·하위 구성요소·MSI는 막음(MSI는 대안 안내)");
+            foreach (var tab in new[] { "[프로그램]", "[남은 흔적]", "[PC 정리]", "[시작 프로그램]", "[폴더 분석]", "백업 관리", "삭제해도 될까?", "강제 제거", "업데이트 확인" })
+                Check(HelpText.Guide.Contains(tab), "사용 방법에 " + tab + " 설명");
+            ok("P2-F 강제 제거 대상 규칙: 보호 항목·스토어 앱·하위 구성요소·MSI는 막음(MSI는 대안 안내) / 1.0.0 사용 방법이 탭 5개·백업·판단 카드·강제 제거·업데이트를 모두 설명");
         }
 
         /// <summary>Windows: 제거 프로그램이 없는 가짜 프로그램(실행 중 프로세스·서비스·바로가기 포함)을 강제 제거 → 복원, 실패하면 등록 정보는 남김.</summary>

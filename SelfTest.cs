@@ -1004,6 +1004,7 @@ namespace CleanUninstaller
                 using (var f = new AdviceForm(card, false)) { ok("(진행) 판단 카드 창 만듦"); shot(f, "7-advice"); f.Close(); }
                 var card2 = Advisor.Make(new App { Name = "Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.44.35211", Publisher = "Microsoft Corporation", Version = "14.44.35211.0", Protected = true }, apps, DateTime.Now, new List<string>(), "유효", "Microsoft Corporation", new List<string>());
                 using (var f = new AdviceForm(card2, false)) { shot(f, "8-advice-keep"); f.Close(); }
+                using (var f = new HelpForm(false)) { shot(f, "10-help"); f.Close(); }
                 var batchRep = Engine.MergeReports(new[] { rep });
                 using (var f = new ResultForm("프로그램 2개 정밀 제거 완료 — 남은 흔적 (제외 1개)", batchRep, false, tiers, new List<string> { "Old Tool — 제거 종료 코드 1602(취소 또는 실패): 흔적 검사 안 함" })) { shot(f, "9-result-uninstall-many"); f.Close(); }
             }

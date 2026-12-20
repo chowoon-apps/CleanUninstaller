@@ -29,9 +29,10 @@ namespace CleanUninstaller
             sUndo = new Button { Text = "되돌리기", Width = 80, Height = 30, Left = 476, Top = 6, Enabled = false };
             sUndo.Click += (s, e) => StartupUndo();
             tips.SetToolTip(sUndo, "이번에 이 창에서 끄거나 켠 항목만 원래대로 되돌립니다(시작 프로그램에는 정해진 기본값이 없음).");
-            sSummary = new Label { Left = 562, Top = 4, Height = 50, Width = 300, Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top, AutoEllipsis = true,
+            sSummary = new Label { Left = 562, Top = 4, Height = 50, Width = 300, Anchor = AnchorStyles.Left | AnchorStyles.Top, AutoEllipsis = true,
                 Text = "Windows가 켜질 때 함께 실행되는 프로그램입니다. [끄기]는 지우지 않고 실행만 막습니다(작업 관리자와 같은 방식, [켜기]로 되돌림)." };
             top.Controls.AddRange(new Control[] { refresh, sOff, sOn, sBroken, sOpen, sUndo, sSummary });
+            top.Resize += (s, e) => sSummary.Width = Math.Max(120, top.ClientSize.Width - sSummary.Left - 6);
             sList = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = true, ShowItemToolTips = true };
             sList.Columns.Add("이름", 220); sList.Columns.Add("상태", 80); sList.Columns.Add("실행 파일", 360); sList.Columns.Add("위치", 200);
             sList.SelectedIndexChanged += (s, e) => StartupButtons();

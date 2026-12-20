@@ -28,9 +28,10 @@ namespace CleanUninstaller
             var cDefault = new Button { Text = "기본값", Width = 70, Height = 30, Left = 314, Top = 6 };
             cDefault.Click += (s, e) => CleanDefaults();
             tips.SetToolTip(cDefault, "체크를 처음 상태로: 정리 추천 항목만 체크(셰이더·휴지통·다운로드 해제), [자세히]에서 뺀 파일도 다시 포함");
-            cSummary = new Label { Left = 392, Top = 4, Height = 50, Width = 540, Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top, AutoEllipsis = true,
+            cSummary = new Label { Left = 392, Top = 4, Height = 50, Width = 540, Anchor = AnchorStyles.Left | AnchorStyles.Top, AutoEllipsis = true,
                 Text = "[검사]를 누르면 정리할 수 있는 크기를 셉니다(아무것도 지우지 않음). 체크한 항목만 [선택 항목 정리]로 정리합니다." };
             top.Controls.AddRange(new Control[] { cScan, cClean, cDetail, cDefault, cSummary });
+            top.Resize += (s, e) => cSummary.Width = Math.Max(120, top.ClientSize.Width - cSummary.Left - 6); // 1.0.1: 오른쪽 끝에서 줄바꿈(잘리지 않게)
             cList = new ListView { Dock = DockStyle.Fill, View = View.Details, CheckBoxes = true, FullRowSelect = true, HideSelection = false, MultiSelect = false, ShowItemToolTips = true };
             cList.Columns.Add("항목", 230); cList.Columns.Add("크기", 90, HorizontalAlignment.Right); cList.Columns.Add("파일", 70, HorizontalAlignment.Right); cList.Columns.Add("정리 방법", 170); cList.Columns.Add("설명", 520);
             cList.HandleCreated += (s, e) => cList.BeginInvoke(new Action(() => { cReady = true; FillClean(); }));

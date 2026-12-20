@@ -45,10 +45,11 @@ namespace CleanUninstaller
             };
             int last = -1;
             l.Resize += (s, e) => { if (l.ClientSize.Width != last && l.Visible) { last = l.ClientSize.Width; fit(); } };
+            l.VisibleChanged += (s, e) => { if (l.Visible) { last = l.ClientSize.Width; fit(); } }; // 숨은 탭에서 채운 뒤 처음 보일 때
             l.Tag = fit; // 목록을 다시 채운 뒤 FitNow(l)로 부름
         }
 
-        internal static void FitNow(ListView l) { var a = l.Tag as Action; if (a != null) a(); }
+        internal static void FitNow(ListView l) { var a = l.Tag as Action; if (a != null && l.Visible) a(); }
 
         // ── I7 ──────────────────────────────────────────
         /// <summary>[PC 정리] 기본값: 정리 추천 항목만 체크, [자세히]에서 뺀 다운로드 파일도 다시 포함.</summary>

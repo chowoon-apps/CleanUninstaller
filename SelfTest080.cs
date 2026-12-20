@@ -118,10 +118,10 @@ namespace CleanUninstaller
                 foreach (var h in broken) log.AppendLine("     끊어진 연결 후보: " + h.Verdict + " | " + h.Kind + " | " + h.Hive + " " + h.Path + (h.Kind == "자동 실행 값" ? " [" + h.Target + "]" : "") + " | " + h.Why);
                 Func<string, Hit> find = p => broken.FirstOrDefault(h => string.Equals(h.Path, p, StringComparison.OrdinalIgnoreCase) && h.Hive == RegistryHive.CurrentUser);
                 Check(find(@"SOFTWARE\Classes\CLSID\" + clsid) != null && find(@"SOFTWARE\Classes\" + prog) != null && find(@"SOFTWARE\Classes\*\shell\" + menu) != null && broken.Any(h => h.Kind == "자동 실행 값" && h.Target == runV), "끊어진 COM·파일 형식·오른쪽 클릭 메뉴·자동 실행 모두 찾음: " + broken.Count);
-                Check(broken.Where(h => h.Path.Contains(tag) || h.Target == runV).All(h => h.Verdict == Verdict.Safe), "모두 안전 판정(근거: 지운 프로그램 폴더의 파일 없음)");
+                Check(broken.Where(h => h.Path.Contains(tag) || h.Path.Contains(clsid) || h.Target == runV).All(h => h.Verdict == Verdict.Safe), "모두 안전 판정(근거: 지운 프로그램 폴더의 파일 없음)");
                 Check(find(@"SOFTWARE\Classes\CLSID\" + clsidSys) == null && find(@"SOFTWARE\Classes\CLSID\" + clsidOther) == null, "Windows 파일·다른 폴더를 가리키는 것은 후보 아님");
                 Check(!rep.Hits.Any(h => h.Reason == "참조" && h.Path.Contains(clsid)), "정리 후보와 같은 조회 전용 줄이 중복되지 않음");
-                var pick = broken.Where(h => h.Path.Contains(tag) || h.Target == runV).ToList();
+                var pick = broken.Where(h => h.Path.Contains(tag) || h.Path.Contains(clsid) || h.Target == runV).ToList();
                 var res = Engine.Cleanup(pick, Engine.Desktop(CancellationToken.None), new Progress<string>(_ => { }));
                 Check(res.StartsWith("정리 성공 " + pick.Count + "개 / 실패 0개"), "끊어진 연결 정리: " + res.Split('\r')[0]);
                 using (var b = Engine.Base(RegistryHive.CurrentUser, RegistryView.Registry64))

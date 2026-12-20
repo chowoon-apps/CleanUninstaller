@@ -135,7 +135,8 @@ namespace CleanUninstaller
             fOrphan.ContextMenuStrip = OrphanMenu();
             UpdateOrphanInfo();
             BuildCleanTab(); // C1 (0.7.0)
-            tabs.TabPages.Add(pagePrograms); tabs.TabPages.Add(pageOrphans); tabs.TabPages.Add(pageClean); tabs.TabPages.Add(pageFolders);
+            BuildStartupTab(); // C3 (0.8.0)
+            tabs.TabPages.Add(pagePrograms); tabs.TabPages.Add(pageOrphans); tabs.TabPages.Add(pageClean); tabs.TabPages.Add(pageStartup); tabs.TabPages.Add(pageFolders);
             tabs.SelectedIndexChanged += (s, e) =>
             {
                 bool programs = tabs.SelectedTab == pagePrograms;
@@ -144,6 +145,7 @@ namespace CleanUninstaller
                 if (programs) Render();
                 else if (tabs.SelectedTab == pageOrphans) status.Text = folderRep == null ? "남은 흔적: 아직 검사하지 않았습니다. [검사](F5)를 누르세요 — 아무것도 지우지 않습니다." : OrphanStatusLine();
                 else if (tabs.SelectedTab == pageClean) status.Text = CleanStatusLine();
+                else if (tabs.SelectedTab == pageStartup) { if (startupItems.Count == 0 && !NoAutoLoad) LoadStartup(); status.Text = StartupStatusLine(); }
                 else status.Text = folderRep == null ? "폴더 분석: 아직 분석하지 않았습니다. [분석 시작](F5)을 누르세요." : FolderStatusLine();
             };
         }

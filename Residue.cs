@@ -109,6 +109,36 @@ namespace CleanUninstaller
 
         static bool SameVolume(string a, string b) { return CI.Equals(Path.GetPathRoot(a), Path.GetPathRoot(b)); }
 
+        /// <summary>N1 (0.8.0): 백업 폴더와 같은 드라이브이거나, 다른 고정 디스크(D: 등)면 그 드라이브 안 백업 폴더로 옮길 수 있음. 이동식·네트워크 드라이브는 안 됨.</summary>
+        internal static bool Movable(string p)
+        {
+            if (SameVolume(p, BackupRoot)) return true;
+            try { var root = Path.GetPathRoot(p); return !string.IsNullOrEmpty(root) && root.Length == 3 && new DriveInfo(root).DriveType == DriveType.Fixed; } catch { return false; }
+        }
+
+        internal const string StoreName = "CleanUninstaller-Backup";
+
+        /// <summary>다른 드라이브의 백업 보관 위치: X:\CleanUninstaller-Backup\&lt;백업 폴더 이름&gt; (숨김). 같은 드라이브 안 이동이라 복사 없음.</summary>
+        internal static string StoreDir(string path, string backupDir)
+        {
+            var top = Path.Combine(Path.GetPathRoot(path), StoreName);
+            if (!Directory.Exists(top)) { Directory.CreateDirectory(top); try { File.SetAttributes(top, FileAttributes.Directory | FileAttributes.Hidden); } catch { } }
+            if (!NoLink(top)) throw new Exception("백업 보관 위치가 연결 경로");
+            var d = Path.Combine(top, Path.GetFileName(backupDir)); Directory.CreateDirectory(d);
+            if (!NoLink(d)) throw new Exception("백업 보관 위치가 연결 경로");
+            return d;
+        }
+
+        /// <summary>백업 항목의 실제 보관 위치(같은 드라이브면 백업 폴더 안, 다른 드라이브면 그 드라이브의 보관 위치). 형식이 틀리면 예외.</summary>
+        internal static string StoredAt(Backup e, string dir)
+        {
+            if (string.IsNullOrEmpty(e.Store)) return Path.Combine(dir, e.BackupName);
+            var p = Canon(e.Store);
+            var expect = Canon(Path.Combine(Path.GetPathRoot(p) ?? "", StoreName, Path.GetFileName(dir), e.BackupName));
+            if (p.Length == 0 || !CI.Equals(p, expect)) throw new Exception("보관 위치 오류");
+            return p;
+        }
+
         /// <summary>주요 앱 폴더 밖이라도 등록된 설치 경로라면 허용할 수 있는지(드라이브 최상위·Windows·사용자 폴더 등 제외).</summary>
         static bool OutsideFolderAllowed(string p)
         {
@@ -252,7 +282,7 @@ namespace CleanUninstaller
             var root = Roots().FirstOrDefault(r => Under(p, r));
             if (root == null) { if (!registered || !OutsideFolderAllowed(p)) return Block(out why, "주요 앱 폴더 밖 (등록된 설치 경로가 아님)"); }
             else if (ProtectedPath(p)) return Block(out why, "Windows·공용·개인 폴더 보호");
-            if (!SameVolume(p, BackupRoot)) return Block(out why, "다른 드라이브 — 안전한 격리 이동 미지원");
+            if (!Movable(p)) return Block(out why, "이동식·네트워크 드라이브 — 안전한 격리 이동 미지원");
             var other = c.UsedByOther(p, false); if (other != null) return Block(out why, "다른 프로그램이 사용 중: " + other);
             var run = c.RunningUnder(p, false); if (run != null) return Block(out why, "실행 중인 프로세스: " + Path.GetFileName(run));
 
@@ -278,7 +308,7 @@ namespace CleanUninstaller
             if (!NoLink(f)) return Block(out why, "연결 경로 포함");
             var root = Roots().FirstOrDefault(r => Under(f, r));
             if (root == null || ProtectedPath(Path.GetDirectoryName(f))) return Block(out why, "주요 앱 폴더 밖이거나 보호 폴더");
-            if (!SameVolume(f, BackupRoot)) return Block(out why, "다른 드라이브 — 안전한 격리 이동 미지원");
+            if (!Movable(f)) return Block(out why, "이동식·네트워크 드라이브 — 안전한 격리 이동 미지원");
             var other = c.UsedByOther(f, true); if (other != null) return Block(out why, "다른 프로그램이 사용 중: " + other);
             if (c.RunningUnder(f, true) != null) return Block(out why, "실행 중");
             why = "확인 필요: 제거 전 등록된 제거/아이콘 파일, 설치 등록 없음";
@@ -290,7 +320,7 @@ namespace CleanUninstaller
             if (OwnerBlocked(c, out why)) return Verdict.Blocked;
             if (!File.Exists(lnk)) return Block(out why, "이미 없음");
             if (!ShortcutDirs().Any(d => Under(lnk, d))) return Block(out why, "시작 메뉴·바탕 화면 밖");
-            if (!SameVolume(lnk, BackupRoot)) return Block(out why, "다른 드라이브");
+            if (!Movable(lnk)) return Block(out why, "이동식·네트워크 드라이브");
             target = Canon(target);
             bool inRegistered = target.Length > 3 && c.Registered.Any(d => CI.Equals(target, d) || Under(target, d));
             bool targetGone = target.Length > 3 && State(target) == "없음";
@@ -359,6 +389,8 @@ namespace CleanUninstaller
         static Verdict JudgeKind(Hit h, Ctx c, out string why)
         {
             if (h.Reason == UninstallTrace.Reason) return JudgeTrace(h, c, out why); // U4 제거 중 생성
+            if (h.Reason == AutorunReason) return JudgeAutorun(h, c, out why);       // N2 끊어진 자동 실행
+            if (h.Reason == BrokenReason) return JudgeBroken(h, c, out why);         // N2b 끊어진 연결 등록
             switch (h.Kind)
             {
                 case "폴더": return JudgeFolder(h.Path, c, out why);
@@ -385,10 +417,10 @@ namespace CleanUninstaller
             Func<bool> limit = () => { t.ThrowIfCancellationRequested(); if (++count > 50000 || clock.Elapsed.TotalSeconds > 40) { r.Truncated = true; return true; } return false; };
             Action<string, string, string, RegistryHive, RegistryView, string> add = (kind, path, reason, h, v, target) =>
             {
-                if (seen.Add(kind + "|" + h + "|" + v + "|" + path))
+                if (seen.Add(kind + "|" + h + "|" + v + "|" + path + (kind == "자동 실행 값" ? "|" + target : "")))
                     r.Hits.Add(new Hit { Kind = kind, Path = path, Reason = reason, Hive = h, View = v, Owner = a, Target = target ?? "" });
             };
-            Action<string, string, string> info = (kind, path, why) => { if (seen.Add(kind + "|" + path)) r.Hits.Add(new Hit { Kind = kind, Path = path, Reason = "참조", Why = why, Owner = a, Hive = RegistryHive.LocalMachine, View = RegistryView.Registry64 }); };
+            Action<string, string, string> info = (kind, path, why) => { if (r.Hits.Any(x => (x.Reason == BrokenReason && CI.Equals(x.Path, path)) || (x.Reason == AutorunReason && CI.Equals(x.Path + " [" + x.Target + "]", path)))) return; /* 0.8.0: 정리 후보로 잡힌 것은 조회 줄을 따로 만들지 않음 */ if (seen.Add(kind + "|" + path)) r.Hits.Add(new Hit { Kind = kind, Path = path, Reason = "참조", Why = why, Owner = a, Hive = RegistryHive.LocalMachine, View = RegistryView.Registry64 }); };
 
             r.Notes.Add("설치 등록: " + (a.Store ? "스토어 앱" : c.Present ? "있음" : "없음"));
             r.Notes.Add("제품명 기준: " + string.Join(", ", c.Full.Concat(c.Short)) + (c.VendorKey.Length > 0 ? " / 제작사 기준: " + c.VendorKey : ""));
@@ -508,6 +540,9 @@ namespace CleanUninstaller
                 }
                 catch { r.Errors++; }
 
+                // N2·N2b (0.8.0): 지운 프로그램 폴더를 가리키는데 그 파일이 없는 자동 실행·연결 등록은 정리 후보(근거 필수). 파일이 남아 있으면 기존처럼 조회 전용.
+                prog.Report("끊어진 자동 실행·연결 검사");
+                try { foreach (var x in BrokenRefs(c.Registered, () => { t.ThrowIfCancellationRequested(); if (clock.Elapsed.TotalSeconds > 40) { r.Truncated = true; return true; } return false; })) add(x.Kind, x.Path, x.Reason, x.Hive, x.View, x.Target); } catch { r.Errors++; }
                 foreach (var root in new[] { @"SOFTWARE\Classes\CLSID", @"SOFTWARE\Classes\*\shell", @"SOFTWARE\Classes\Directory\shell", @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run" })
                 {
                     if (limit()) break; prog.Report("참조 검사: " + root);
@@ -711,20 +746,47 @@ namespace CleanUninstaller
                     if (h.Kind == "폴더")
                     {
                         CheckTree(h.Path);
+                        if (!SameVolume(h.Path, BackupRoot)) e.Store = Path.Combine(StoreDir(h.Path, dir), e.BackupName); // N1
                         entries.Add(e); Manifest(dir, entries);
-                        Directory.Move(h.Path, Path.Combine(dir, e.BackupName));
+                        Directory.Move(h.Path, StoredAt(e, dir));
                         e.State = "moved"; Manifest(dir, entries);
                         if (Directory.Exists(h.Path)) throw new Exception("원래 경로 남음");
                     }
                     else if (h.Kind == "파일" || h.Kind == "바로가기")
                     {
+                        if (!SameVolume(h.Path, BackupRoot)) e.Store = Path.Combine(StoreDir(h.Path, dir), e.BackupName); // N1
                         entries.Add(e); Manifest(dir, entries);
-                        File.Move(h.Path, Path.Combine(dir, e.BackupName));
+                        try { File.Move(h.Path, StoredAt(e, dir)); }
+                        catch (IOException) when (File.Exists(h.Path) && InUse(h.Path))
+                        {
+                            // P2-B: 사용 중이라 못 옮기면 재부팅 때 백업 위치로 옮기도록 예약(삭제 예약이 아니라 이동 예약 — 복원 가능)
+                            if (!MoveFileEx(h.Path, StoredAt(e, dir), 4 /*MOVEFILE_DELAY_UNTIL_REBOOT*/)) throw new Exception("사용 중 — 재부팅 이동 예약 실패");
+                            e.State = "reboot-pending"; Manifest(dir, entries);
+                            done++; details.Add("예약: " + h.Kind + " " + h.Path + " — 사용 중이라 다음 재부팅 때 백업으로 옮김"); Log(details.Last());
+                            continue;
+                        }
                         e.State = "moved"; Manifest(dir, entries);
                         if (File.Exists(h.Path)) throw new Exception("원래 파일 남음");
                         if (h.Kind == "바로가기") shortcutParents.Add(Path.GetDirectoryName(h.Path));
                     }
-                    else if (h.Kind == "레지스트리" || h.Kind == "등록 정보" || h.Kind == "서비스")
+                    else if (h.Kind == "자동 실행 값")
+                    {
+                        // N2: 값 하나만 백업(종류·내용) 후 삭제
+                        string text;
+                        using (var b = Base(h.Hive, h.View)) using (var k = b.OpenSubKey(h.Path, true))
+                        {
+                            if (k == null) throw new Exception("키 없음");
+                            var val = k.GetValue(h.Target, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                            if (val == null) throw new Exception("값 없음");
+                            text = k.GetValueKind(h.Target) + "\n" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(val));
+                            e.BackupName += ".val"; e.Value = h.Target;
+                            File.WriteAllText(Path.Combine(dir, e.BackupName), text);
+                            entries.Add(e); Manifest(dir, entries);
+                            k.DeleteValue(h.Target);
+                        }
+                        e.State = "moved"; Manifest(dir, entries);
+                    }
+                    else if (h.Kind == "레지스트리" || h.Kind == "등록 정보" || h.Kind == "서비스" || h.Kind == "연결 등록")
                     {
                         var hive = h.Kind == "서비스" ? RegistryHive.LocalMachine : h.Hive;
                         var view = h.Kind == "서비스" ? RegistryView.Registry64 : h.View;
@@ -862,8 +924,8 @@ namespace CleanUninstaller
         // ───────────────────────── N4 백업 관리 ─────────────────────────
         internal sealed class BackupInfo
         {
-            public string Dir, Manifest, First = ""; public DateTime Date; public int Count, Restored; public long Bytes;
-            public string State { get { return Count > 0 && Restored == Count ? "모두 복원" : Restored > 0 ? "일부 복원" : "보관 중"; } }
+            public string Dir, Manifest, First = ""; public DateTime Date; public int Count, Restored, Pending; public long Bytes;
+            public string State { get { return Pending > 0 ? "재부팅 대기 " + Pending + "개" : Count > 0 && Restored == Count ? "모두 복원" : Restored > 0 ? "일부 복원" : "보관 중"; } }
         }
 
         /// <summary>BackupsV2 안의 백업 목록(최근 순). manifest.json이 없는 폴더는 백업으로 보지 않습니다.</summary>
@@ -885,6 +947,10 @@ namespace CleanUninstaller
                         var name = Path.GetFileName(d);
                         b.Date = name.Length >= 15 && DateTime.TryParseExact(name.Substring(0, 15), "yyyyMMdd-HHmmss", null, System.Globalization.DateTimeStyles.None, out dt) ? dt : Directory.GetCreationTime(d);
                         if (NoLink(d)) foreach (var f in new DirectoryInfo(d).EnumerateFiles("*", SearchOption.AllDirectories)) b.Bytes += f.Length;
+                        if (ResolvePending(d, entries)) b.Restored = entries.Count(e => e.State == "restored");
+                        b.Pending = entries.Count(e => e.State == "reboot-pending");
+                        foreach (var e in entries.Where(e => !string.IsNullOrEmpty(e.Store) && e.State != "restored"))
+                            try { var sp = StoredAt(e, d); if (NoLink(sp)) { if (File.Exists(sp)) b.Bytes += new FileInfo(sp).Length; else if (Directory.Exists(sp)) foreach (var f in new DirectoryInfo(sp).EnumerateFiles("*", SearchOption.AllDirectories)) b.Bytes += f.Length; } } catch { }
                         list.Add(b);
                     }
                     catch (Exception e) { Log("백업 목록: " + d + " " + e.Message); }
@@ -900,6 +966,19 @@ namespace CleanUninstaller
             var d = Canon(dir); var root = Canon(BackupRoot);
             if (d.Length < 4 || !CI.Equals(Canon(Path.GetDirectoryName(d)), root)) throw new Exception("백업 폴더가 아님");
             if (!NoLink(d) || !File.Exists(Path.Combine(d, "manifest.json"))) throw new Exception("백업 기록이 없거나 연결 경로");
+            // N1: 다른 드라이브 보관 위치도 함께
+            try
+            {
+                var entries = new JavaScriptSerializer().Deserialize<List<Backup>>(File.ReadAllText(Path.Combine(d, "manifest.json"))) ?? new List<Backup>();
+                if (entries.Any(e => e.State == "reboot-pending")) throw new Exception("재부팅 이동 예약이 남은 백업 — 재부팅 뒤에 지우세요");
+                foreach (var drive in entries.Where(e => !string.IsNullOrEmpty(e.Store)).Select(e => Path.GetPathRoot(e.Store)).Distinct(CI))
+                {
+                    var sd = Path.Combine(drive, StoreName, Path.GetFileName(d));
+                    if (Directory.Exists(sd) && NoLink(sd) && NoLink(Path.GetDirectoryName(sd))) Directory.Delete(sd, true);
+                }
+            }
+            catch (Exception ex) when (ex.Message.StartsWith("재부팅")) { throw; }
+            catch (Exception ex) { Log("다른 드라이브 보관 위치 삭제: " + ex.Message); }
             Directory.Delete(d, true);
             Log("백업 영구 삭제: " + d);
         }
@@ -933,8 +1012,13 @@ namespace CleanUninstaller
                 {
                     prog.Report("복원: " + e.Path);
                     if (e.State == "restored") { skipped++; continue; }
-                    if (!Regex.IsMatch(e.BackupName ?? "", @"^[a-f0-9]{32}(\.reg)?$") || (e.State != "moved" && e.State != "prepared")) throw new Exception("백업 정보 오류");
-                    var src = Path.Combine(dir, e.BackupName);
+                    if (!Regex.IsMatch(e.BackupName ?? "", @"^[a-f0-9]{32}(\.reg|\.val)?$") || (e.State != "moved" && e.State != "prepared" && e.State != "reboot-pending")) throw new Exception("백업 정보 오류");
+                    var src = StoredAt(e, dir);
+                    if (e.State == "reboot-pending")
+                    {
+                        // P2-B: 아직 재부팅 전 → 이동 예약을 취소하면 원래 자리에 그대로 있음. 재부팅 뒤 → 보통 복원.
+                        if (File.Exists(e.Path) && !File.Exists(src)) { CancelPending(e.Path); e.State = "restored"; Manifest(dir, entries); ok++; details.Add("성공: 재부팅 이동 예약 취소 " + e.Path); continue; }
+                    }
                     if (e.Kind == "빈 폴더")
                     {
                         var dest = Canon(e.Path);
@@ -959,7 +1043,20 @@ namespace CleanUninstaller
                         if (!NoLink(parent)) throw new Exception("복원 경로 연결 경로");
                         File.Move(src, dest);
                     }
-                    else if (e.Kind == "등록 정보" || e.Kind == "레지스트리" || e.Kind == "서비스")
+                    else if (e.Kind == "자동 실행 값")
+                    {
+                        if (!NoLink(src) || !File.Exists(src)) throw new Exception("백업 없음");
+                        RegistryHive h2; RegistryView v2;
+                        if (!Enum.TryParse(e.Hive, out h2) || !Enum.TryParse(e.View, out v2) || (h2 != RegistryHive.LocalMachine && h2 != RegistryHive.CurrentUser) || !RunKeys.Any(x => CI.Equals(x, e.Path)) || string.IsNullOrEmpty(e.Value)) throw new Exception("자동 실행 경로 오류");
+                        var lines = File.ReadAllText(src).Split('\n');
+                        RegistryValueKind vk; if (lines.Length != 2 || !Enum.TryParse(lines[0], out vk) || (vk != RegistryValueKind.String && vk != RegistryValueKind.ExpandString)) throw new Exception("백업 형식 오류");
+                        using (var b = Base(h2, v2)) using (var k = b.CreateSubKey(e.Path))
+                        {
+                            if (k.GetValue(e.Value) != null) throw new Exception("기존 값 충돌");
+                            k.SetValue(e.Value, System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(lines[1])), vk);
+                        }
+                    }
+                    else if (e.Kind == "등록 정보" || e.Kind == "레지스트리" || e.Kind == "서비스" || e.Kind == "연결 등록")
                     {
                         if (!NoLink(src) || !File.Exists(src)) throw new Exception("백업 없음");
                         RegistryHive h; RegistryView v;
@@ -972,6 +1069,10 @@ namespace CleanUninstaller
                         {
                             h = RegistryHive.LocalMachine; v = RegistryView.Registry64;
                             if (!e.Path.StartsWith(ServicesKey + "\\", StringComparison.OrdinalIgnoreCase) || e.Path.Substring(ServicesKey.Length + 1).Contains("\\")) throw new Exception("서비스 경로 오류");
+                        }
+                        else if (e.Kind == "연결 등록")
+                        {
+                            if (!BrokenKeyShape(e.Path)) throw new Exception("연결 등록 경로 오류");
                         }
                         else
                         {

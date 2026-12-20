@@ -174,12 +174,23 @@ namespace CleanUninstaller
             return null;
         }
 
-        /// <summary>업데이트 서비스(wuauserv)나 설치 서비스(TrustedInstaller)가 돌고 있으면 작업 중으로 봄.</summary>
+        /// <summary>
+        /// 업데이트 작업 중인지: 설치 서비스(TrustedInstaller)가 돌고 있거나, 업데이트 서비스(wuauserv)가 돌면서 최근 2시간 안에 내려받기 폴더가 바뀌었으면 작업 중.
+        /// (wuauserv는 쉬는 중에도 켜져 있는 경우가 많아 서비스 상태만으로는 늘 "작업 중"이 됨 — 0.7.1 시험 서버에서 확인)
+        /// </summary>
         internal static bool UpdateBusy()
         {
-            foreach (var n in new[] { "wuauserv", "TrustedInstaller" })
-                try { using (var sc = new System.ServiceProcess.ServiceController(n)) if (sc.Status != System.ServiceProcess.ServiceControllerStatus.Stopped) return true; } catch { }
-            return false;
+            Func<string, bool> running = n => { try { using (var sc = new System.ServiceProcess.ServiceController(n)) return sc.Status != System.ServiceProcess.ServiceControllerStatus.Stopped; } catch { return false; } };
+            if (running("TrustedInstaller")) return true;
+            if (!running("wuauserv")) return false;
+            try
+            {
+                var dl = new DirectoryInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"SoftwareDistribution\Download"));
+                if (!dl.Exists) return false;
+                var cut = DateTime.Now.AddHours(-2);
+                return dl.LastWriteTime > cut || dl.EnumerateFileSystemInfos("*", SearchOption.AllDirectories).Take(5000).Any(i => i.LastWriteTime > cut);
+            }
+            catch { return true; }
         }
 
         static bool IsLink(FileSystemInfo i) { try { return (i.Attributes & FileAttributes.ReparsePoint) != 0; } catch { return true; } }

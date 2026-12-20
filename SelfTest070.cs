@@ -35,7 +35,7 @@ namespace CleanUninstaller
 
             // C1 규칙
             var cats = Cleaner.Categories();
-            Check(cats.Select(c => c.Id).SequenceEqual(new[] { "usertemp", "wintemp", "dumps", "thumbs", "recycle", "downloads" }), "PC 정리 항목 6개");
+            Check(cats.Select(c => c.Id).SequenceEqual(new[] { "usertemp", "wintemp", "dumps", "thumbs", "browser", "shader", "appcache", "wu", "recycle", "downloads" }), "PC 정리 항목 10개(0.7.1 캐시 4개 포함): " + string.Join(",", cats.Select(c => c.Id)));
             Check(!cats.First(c => c.Id == "recycle").DefaultOn && !cats.First(c => c.Id == "downloads").DefaultOn && cats.First(c => c.Id == "downloads").ToRecycle, "휴지통·다운로드는 기본 체크 안 함, 다운로드는 휴지통으로");
             var apps = new List<App> { new App { Name = "ShareX" }, new App { Name = "Brave" }, new App { Name = "Zq9Dl Tool 2.1" }, new App { Name = "Hidden Part", Hidden = true } };
             Func<string, string> owner = f => { var a = Cleaner.InstalledFor(f, apps); return a == null ? "" : a.Name; };
@@ -43,7 +43,7 @@ namespace CleanUninstaller
             Check(owner("Brave_installer-x64.exe") == "Brave", "설치 파일 ↔ Brave: " + owner("Brave_installer-x64.exe"));
             Check(owner("Zq9DlTool-2.1-setup.msi") == "Zq9Dl Tool 2.1", "설치 파일 ↔ 버전 붙은 이름: " + owner("Zq9DlTool-2.1-setup.msi"));
             Check(owner("random_driver_pack.exe") == "" && owner("setup.exe") == "" && owner("HiddenPart.exe") == "", "관계없는 설치 파일·하위 구성요소는 표시 안 함");
-            ok("C1 PC 정리 규칙: 항목 6개, 휴지통·다운로드 기본 해제, 설치 파일 ↔ 설치된 프로그램 이름 맞추기");
+            ok("C1 PC 정리 규칙: 항목 10개, 휴지통·다운로드 기본 해제, 설치 파일 ↔ 설치된 프로그램 이름 맞추기");
         }
 
         static void AgeC(string p, int days)
@@ -117,6 +117,58 @@ namespace CleanUninstaller
             {
                 try { var j = Path.Combine(temp, "link"); if (Directory.Exists(j)) Directory.Delete(j); } catch { }
                 try { foreach (var f in Directory.Exists(root) ? Directory.GetFiles(root, "*", SearchOption.AllDirectories) : new string[0]) File.SetAttributes(f, FileAttributes.Normal); Directory.Delete(root, true); } catch { }
+            }
+        }
+
+        /// <summary>0.7.1 규칙: 브라우저는 캐시 폴더만, 프로그램 캐시는 이름 표의 캐시 폴더만.</summary>
+        internal static void V071RuleTests(Action<string> ok)
+        {
+            var sensitive = new[] { "Cookies", "History", "Login Data", "Web Data", "Local Storage", "Session Storage", "IndexedDB", "Network", "Bookmarks", "Preferences", "Extensions", "Sessions" };
+            Check(!Cleaner.ChromiumProfileCaches.Concat(Cleaner.ChromiumRootCaches).Any(x => sensitive.Contains(x, StringComparer.OrdinalIgnoreCase)), "브라우저 정리 대상에 로그인·기록·쿠키 폴더가 없음");
+            Check(Cleaner.ChromiumProfileCaches.All(x => System.Text.RegularExpressions.Regex.IsMatch(x, "Cache$")), "브라우저 정리 대상은 모두 …Cache 폴더");
+            Check(Cleaner.AppCaches.All(x => System.Text.RegularExpressions.Regex.IsMatch(x.Item2, @"(?i)\\(cache|code cache|gpucache|cacheddata|htmlcache|webcache(_\d+)?)$")), "프로그램 캐시 이름 표는 캐시 폴더만");
+            Check(Cleaner.AppCaches.All(x => x.Item3.Length > 0), "프로그램 캐시마다 실행 중 확인할 프로세스가 있음");
+            var cats = Cleaner.Categories();
+            Check(cats.First(c => c.Id == "browser").DefaultOn && !cats.First(c => c.Id == "shader").DefaultOn && cats.First(c => c.Id == "wu").Admin, "브라우저 기본 체크, 셰이더 기본 해제(게임 첫 실행 끊김), 업데이트는 관리자");
+            ok("C2 캐시 규칙: 브라우저는 캐시 폴더만(로그인·기록·쿠키 제외), 프로그램 캐시는 이름 표의 캐시 폴더만, 실행 중 확인 대상 있음");
+        }
+
+        /// <summary>0.7.1 Windows: 가짜 브라우저 프로세스가 켜져 있으면 건너뛰고, 꺼지면 캐시만 정리.</summary>
+        internal static void V071CacheTests(Action<string> ok, StringBuilder log)
+        {
+            string root = Path.Combine(Local, "Zq9CacheProbe"), prof = Path.Combine(root, "User Data", "Default"), cache = Path.Combine(prof, "Cache"), cookies = Path.Combine(prof, "Cookies");
+            string exe = Path.Combine(root, "Zq9FakeBrowser.exe"); Process p = null;
+            try
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+                Directory.CreateDirectory(Path.Combine(cache, "Cache_Data"));
+                File.WriteAllText(Path.Combine(cache, "Cache_Data", "data_1"), new string('c', 2000)); File.WriteAllText(Path.Combine(cache, "index"), "i"); File.WriteAllText(cookies, "login");
+                File.Copy(Path.Combine(Engine.Sys, "PING.EXE"), exe);
+                Func<CleanCat> make = () => { var c = new CleanCat { Id = "browser", Title = "시험 브라우저", Generic = true }; c.Roots.Add(Engine.Canon(cache)); c.Busy[Engine.Canon(cache)] = new[] { "Zq9FakeBrowser" }; c.RootName[Engine.Canon(cache)] = "Zq9 브라우저"; return c; };
+                p = Process.Start(new ProcessStartInfo(exe, "-n 60 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true });
+                Thread.Sleep(500);
+                var c1 = make(); Cleaner.Scan(c1, new List<App>(), CancellationToken.None, DateTime.Now);
+                Check(c1.Files.Count == 0 && c1.Skips.Any(x => x.Contains("Zq9 브라우저 실행 중")), "브라우저가 켜져 있으면 검사에서 건너뜀: " + string.Join(",", c1.Skips));
+                p.Kill(); p.WaitForExit(); p.Dispose(); p = null; Thread.Sleep(300);
+                var c2 = make(); Cleaner.Scan(c2, new List<App>(), CancellationToken.None, DateTime.Now);
+                Check(c2.Files.Count == 2 && c2.Bytes == 2001, "꺼지면 캐시 파일만 후보: " + c2.Files.Count + "개 " + c2.Bytes);
+                p = Process.Start(new ProcessStartInfo(exe, "-n 60 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true }); Thread.Sleep(500);
+                var r1 = Cleaner.Clean(new[] { c2 }, CancellationToken.None, new Progress<string>(_ => { }), DateTime.Now);
+                Check(r1.Done == 0 && r1.Skipped == 2 && r1.Notes.Any(x => x.Contains("실행 중")) && File.Exists(Path.Combine(cache, "index")), "검사 뒤 브라우저를 켜면 정리 직전 확인에서 건너뜀");
+                p.Kill(); p.WaitForExit(); p.Dispose(); p = null; Thread.Sleep(300);
+                var r2 = Cleaner.Clean(new[] { c2 }, CancellationToken.None, new Progress<string>(_ => { }), DateTime.Now);
+                Check(r2.Done == 2 && !File.Exists(Path.Combine(cache, "index")) && Directory.Exists(cache) && File.Exists(cookies), "꺼진 뒤 정리: 캐시만 지우고 캐시 폴더·쿠키 파일은 남김");
+                var sh = new CleanCat { Id = "shader", Title = "시험 셰이더", Generic = true, MinAgeMinutes = 60 }; sh.Roots.Add(Engine.Canon(root)); sh.Busy[Engine.Canon(root)] = new string[0];
+                string fresh = Path.Combine(root, "fresh.bin"), old = Path.Combine(root, "old.bin"); File.WriteAllText(fresh, "f"); File.WriteAllText(old, "o"); AgeC(old, 1);
+                Cleaner.Scan(sh, new List<App>(), CancellationToken.None, DateTime.Now);
+                Check(sh.Files.Any(f => f.Path.EndsWith("old.bin")) && !sh.Files.Any(f => f.Path.EndsWith("fresh.bin")), "나이 조건(60분) 지킴");
+                log.AppendLine("INFO Windows 업데이트 작업 중 여부(이 서버): " + Cleaner.UpdateBusy());
+                ok("C2 캐시: 프로그램이 켜져 있으면 검사·정리 모두 건너뜀, 꺼지면 캐시 폴더 안만 정리(쿠키 등 옆 파일 보존), 나이 조건");
+            }
+            finally
+            {
+                try { if (p != null) { p.Kill(); p.WaitForExit(); } } catch { }
+                try { Directory.Delete(root, true); } catch { }
             }
         }
 

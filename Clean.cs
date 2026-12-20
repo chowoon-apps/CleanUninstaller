@@ -12,7 +12,11 @@ namespace CleanUninstaller
     sealed class CleanCat
     {
         public string Id, Title, Note, How; // How: "영구 삭제(다시 생기는 파일)" / "휴지통으로"
-        public bool DefaultOn, ToRecycle, Admin;
+        public bool DefaultOn, ToRecycle, Admin, Generic; // Generic: 0.7.1 캐시 항목(정해진 폴더 안을 통째로, 나이 MinAgeMinutes 이상)
+        public int MinAgeMinutes;
+        public Dictionary<string, string[]> Busy = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase); // 위치 → 실행 중이면 건너뛸 프로세스 이름
+        public Dictionary<string, string> RootName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // 위치 → 보이는 이름(Brave 등)
+        public List<string> Skips = new List<string>(); // "Brave 실행 중 — 건너뜀"
         public List<string> Roots = new List<string>();
         public long Bytes; public int Count; public bool Scanned; public string Error = "";
         public List<CleanFile> Files = new List<CleanFile>();
@@ -65,11 +69,117 @@ namespace CleanUninstaller
                         Path.Combine(pd, @"Microsoft\Windows\WER\ReportArchive"), Path.Combine(pd, @"Microsoft\Windows\WER\ReportQueue"), Path.Combine(win, "Minidump"), Path.Combine(win, "LiveKernelReports") }) },
                 new CleanCat { Id = "thumbs", Title = "썸네일·아이콘 캐시", DefaultOn = true, How = "영구 삭제(다시 생기는 파일)",
                     Note = "탐색기의 미리 보기 그림 저장 파일. 탐색기가 쓰는 중인 파일은 건너뜀(다시 시작한 뒤 정리 가능)", Roots = roots(new[] { Path.Combine(local, @"Microsoft\Windows\Explorer") }) },
+            }.Concat(CacheCategories(local)).Concat(new List<CleanCat> {
                 new CleanCat { Id = "recycle", Title = "휴지통 비우기", DefaultOn = false, How = "영구 삭제",
                     Note = "휴지통에 있는 파일을 완전히 지웁니다. 되살릴 파일이 있으면 체크하지 마세요" },
                 new CleanCat { Id = "downloads", Title = "다운로드 폴더의 오래된 설치 파일", DefaultOn = false, ToRecycle = true, How = "휴지통으로(되살릴 수 있음)",
                     Note = DownloadDays + "일 넘은 설치 파일(exe·msi 등). [자세히]에서 파일별로 고를 수 있음", Roots = roots(new[] { Downloads() }) },
-            };
+            }).ToList();
+        }
+
+        // ── C2 (0.7.1): 다시 생기는 캐시 ─────────────────────────────
+        /// <summary>Chromium 계열 브라우저의 캐시 폴더 이름(로그인·기록·쿠키·비밀번호 파일은 이 폴더들에 없음).</summary>
+        internal static readonly string[] ChromiumProfileCaches = { "Cache", "Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache" };
+        internal static readonly string[] ChromiumRootCaches = { "ShaderCache", "GrShaderCache", "GraphiteDawnCache" };
+
+        /// <summary>브라우저: 이름, User Data 위치(LOCALAPPDATA 기준), 실행 중이면 건너뛸 프로세스.</summary>
+        internal static readonly Tuple<string, string, string[]>[] Browsers =
+        {
+            Tuple.Create("Brave", @"BraveSoftware\Brave-Browser\User Data", new[] { "brave" }),
+            Tuple.Create("Edge", @"Microsoft\Edge\User Data", new[] { "msedge" }),
+            Tuple.Create("Chrome", @"Google\Chrome\User Data", new[] { "chrome" }),
+            Tuple.Create("Whale", @"Naver\Naver Whale\User Data", new[] { "whale" }),
+            Tuple.Create("Vivaldi", @"Vivaldi\User Data", new[] { "vivaldi" }),
+        };
+
+        /// <summary>프로그램 캐시 이름 표: 보이는 이름, 위치(%LOCALAPPDATA%·%APPDATA% 변수), 실행 중이면 건너뛸 프로세스. 확인된 캐시 폴더만.</summary>
+        internal static readonly Tuple<string, string, string[]>[] AppCaches =
+        {
+            Tuple.Create("Steam 웹 화면", @"%LOCALAPPDATA%\Steam\htmlcache", new[] { "steam", "steamwebhelper" }),
+            Tuple.Create("Epic Games 웹 화면", @"%LOCALAPPDATA%\EpicGamesLauncher\Saved\webcache", new[] { "EpicGamesLauncher", "EpicWebHelper" }),
+            Tuple.Create("Epic Games 웹 화면", @"%LOCALAPPDATA%\EpicGamesLauncher\Saved\webcache_4147", new[] { "EpicGamesLauncher", "EpicWebHelper" }),
+            Tuple.Create("Epic Games 웹 화면", @"%LOCALAPPDATA%\EpicGamesLauncher\Saved\webcache_4430", new[] { "EpicGamesLauncher", "EpicWebHelper" }),
+            Tuple.Create("Discord", @"%APPDATA%\discord\Cache", new[] { "Discord" }),
+            Tuple.Create("Discord", @"%APPDATA%\discord\Code Cache", new[] { "Discord" }),
+            Tuple.Create("Discord", @"%APPDATA%\discord\GPUCache", new[] { "Discord" }),
+            Tuple.Create("VS Code", @"%APPDATA%\Code\Cache", new[] { "Code" }),
+            Tuple.Create("VS Code", @"%APPDATA%\Code\CachedData", new[] { "Code" }),
+            Tuple.Create("VS Code", @"%APPDATA%\Code\Code Cache", new[] { "Code" }),
+            Tuple.Create("VS Code", @"%APPDATA%\Code\GPUCache", new[] { "Code" }),
+            Tuple.Create("Notion", @"%APPDATA%\Notion\Cache", new[] { "Notion" }),
+            Tuple.Create("Notion", @"%APPDATA%\Notion\Code Cache", new[] { "Notion" }),
+            Tuple.Create("Notion", @"%APPDATA%\Notion\GPUCache", new[] { "Notion" }),
+            Tuple.Create("Slack", @"%APPDATA%\Slack\Cache", new[] { "slack" }),
+            Tuple.Create("Slack", @"%APPDATA%\Slack\Code Cache", new[] { "slack" }),
+            Tuple.Create("Slack", @"%APPDATA%\Slack\GPUCache", new[] { "slack" }),
+            Tuple.Create("카카오톡", @"%LOCALAPPDATA%\Kakao\KakaoTalk\cache", new[] { "KakaoTalk" }),
+        };
+
+        static IEnumerable<CleanCat> CacheCategories(string local)
+        {
+            var browser = new CleanCat { Id = "browser", Title = "브라우저 캐시", DefaultOn = true, Generic = true, MinAgeMinutes = 0, How = "영구 삭제(다시 생기는 파일)",
+                Note = "Brave·Edge·Chrome·Whale·Vivaldi의 웹 캐시. 브라우저가 꺼져 있을 때만, 로그인·방문 기록·비밀번호·쿠키는 건드리지 않음" };
+            foreach (var b in Browsers)
+            {
+                string ud = Engine.Canon(Path.Combine(local, b.Item2)); if (ud.Length == 0 || !Directory.Exists(ud)) continue;
+                var dirs = new List<string>();
+                foreach (var name in ChromiumRootCaches) dirs.Add(Path.Combine(ud, name));
+                try
+                {
+                    foreach (var prof in Directory.GetDirectories(ud))
+                        if (File.Exists(Path.Combine(prof, "Preferences")))
+                            foreach (var name in ChromiumProfileCaches) dirs.Add(Path.Combine(prof, name));
+                }
+                catch { }
+                AddRoots(browser, dirs, b.Item1, b.Item3);
+            }
+            string ff = Path.Combine(local, @"Mozilla\Firefox\Profiles");
+            try { if (Directory.Exists(ff)) AddRoots(browser, Directory.GetDirectories(ff).Select(p => Path.Combine(p, "cache2")), "Firefox", new[] { "firefox" }); } catch { }
+            yield return browser;
+
+            string low = Engine.Canon(Path.Combine(Path.GetDirectoryName(local.TrimEnd('\\')) ?? "", "LocalLow"));
+            var shader = new CleanCat { Id = "shader", Title = "그래픽 셰이더 캐시", DefaultOn = false, Generic = true, MinAgeMinutes = 60, How = "영구 삭제(다시 생기는 파일)",
+                Note = "그래픽 카드 드라이버·DirectX가 만든 셰이더 저장 파일. 지우면 게임 첫 실행 때 잠깐 끊길 수 있음(다시 만들어짐)" };
+            AddRoots(shader, new[] { Path.Combine(local, "D3DSCache"), Path.Combine(local, @"NVIDIA\DXCache"), Path.Combine(local, @"NVIDIA\GLCache"), Path.Combine(local, @"AMD\DxCache"), Path.Combine(local, @"AMD\DxcCache"),
+                Path.Combine(local, @"AMD\GLCache"), Path.Combine(local, @"AMD\VkCache"), Path.Combine(local, @"AMD\OglCache"), Path.Combine(local, @"Intel\ShaderCache"), Path.Combine(low, @"NVIDIA\PerDriverVersion\DXCache"), Path.Combine(low, @"Intel\ShaderCache") }, "", new string[0]);
+            yield return shader;
+
+            var app = new CleanCat { Id = "appcache", Title = "프로그램 캐시", DefaultOn = true, Generic = true, MinAgeMinutes = 0, How = "영구 삭제(다시 생기는 파일)",
+                Note = "Steam·Epic·Discord·VS Code·Notion·Slack·카카오톡의 웹 화면 캐시(이름 표에 있는 것만). 그 프로그램이 켜져 있으면 건너뜀" };
+            foreach (var x in AppCaches) AddRoots(app, new[] { Environment.ExpandEnvironmentVariables(x.Item2) }, x.Item1, x.Item3);
+            yield return app;
+
+            string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            var wu = new CleanCat { Id = "wu", Title = "Windows 업데이트 남은 다운로드", DefaultOn = true, Admin = true, Generic = true, MinAgeMinutes = 24 * 60, How = "영구 삭제(필요하면 다시 받음)",
+                Note = "설치가 끝난 업데이트 내려받기 파일(SoftwareDistribution\\Download). 업데이트가 작업 중이면 건너뜀" };
+            AddRoots(wu, new[] { Path.Combine(win, @"SoftwareDistribution\Download") }, "Windows 업데이트", new string[0]);
+            yield return wu;
+        }
+
+        static void AddRoots(CleanCat c, IEnumerable<string> dirs, string name, string[] procs)
+        {
+            foreach (var d in dirs)
+            {
+                var p = Engine.Canon(d); if (p.Length <= 3 || c.Roots.Contains(p, StringComparer.OrdinalIgnoreCase)) continue;
+                c.Roots.Add(p); c.Busy[p] = procs; c.RootName[p] = name;
+            }
+        }
+
+        /// <summary>그 위치를 쓰는 프로그램이 실행 중이면 이름을, 아니면 null. Windows 업데이트는 서비스 상태로 판단.</summary>
+        internal static string BusyBy(CleanCat c, string root)
+        {
+            if (c.Id == "wu") return UpdateBusy() ? "Windows 업데이트 작업 중" : null;
+            string[] procs; if (!c.Busy.TryGetValue(root, out procs)) return null;
+            foreach (var p in procs) try { var list = System.Diagnostics.Process.GetProcessesByName(p); bool any = list.Length > 0; foreach (var x in list) x.Dispose(); if (any) return (c.RootName.ContainsKey(root) ? c.RootName[root] : p) + " 실행 중"; } catch { }
+            return null;
+        }
+
+        /// <summary>업데이트 서비스(wuauserv)나 설치 서비스(TrustedInstaller)가 돌고 있으면 작업 중으로 봄.</summary>
+        internal static bool UpdateBusy()
+        {
+            foreach (var n in new[] { "wuauserv", "TrustedInstaller" })
+                try { using (var sc = new System.ServiceProcess.ServiceController(n)) if (sc.Status != System.ServiceProcess.ServiceControllerStatus.Stopped) return true; } catch { }
+            return false;
         }
 
         static bool IsLink(FileSystemInfo i) { try { return (i.Attributes & FileAttributes.ReparsePoint) != 0; } catch { return true; } }
@@ -109,9 +219,22 @@ namespace CleanUninstaller
         /// <summary>검사: 지우지 않고 후보와 크기만 셉니다. apps: 설치된 프로그램(다운로드 설치 파일에 "설치됨" 표시용).</summary>
         internal static void Scan(CleanCat c, List<App> apps, CancellationToken t, DateTime now)
         {
-            c.Files.Clear(); c.Dirs.Clear(); c.Bytes = 0; c.Count = 0; c.Error = "";
+            c.Files.Clear(); c.Dirs.Clear(); c.Bytes = 0; c.Count = 0; c.Error = ""; c.Skips.Clear();
             try
             {
+                if (c.Generic)
+                {
+                    var cutG = now.AddMinutes(-c.MinAgeMinutes);
+                    var busyNames = new HashSet<string>();
+                    foreach (var r in c.Roots)
+                    {
+                        if (!Directory.Exists(r)) continue;
+                        var busy = BusyBy(c, r); if (busy != null) { busyNames.Add(busy); continue; }
+                        Walk(r, f => c.MinAgeMinutes == 0 || Newest(f) < cutG, c, true, t);
+                    }
+                    c.Skips.AddRange(busyNames.Select(b => b + " — 건너뜀"));
+                    Recount(c); c.Scanned = true; return;
+                }
                 switch (c.Id)
                 {
                     case "usertemp":
@@ -201,7 +324,7 @@ namespace CleanUninstaller
         }
 
         /// <summary>정리 직전 다시 확인: 아직 그 위치(연결 경로 없이) 안에 있고, 나이 조건을 지키는지.</summary>
-        internal static bool StillOk(CleanCat c, CleanFile f, DateTime now)
+        internal static bool StillOk(CleanCat c, CleanFile f, DateTime now, bool checkBusy = true)
         {
             try
             {
@@ -216,6 +339,11 @@ namespace CleanUninstaller
                     case "dumps": return t < now.AddMinutes(-DumpMinutes);
                     case "downloads": return t < now.AddDays(-DownloadDays) && InstallerExt.IsMatch(p) && CI(Engine.Canon(Path.GetDirectoryName(p)), c.Roots[0]);
                     case "thumbs": return Regex.IsMatch(fi.Name, @"^(thumbcache|iconcache)_[\w]+\.db$", RegexOptions.IgnoreCase);
+                }
+                if (c.Generic)
+                {
+                    var root = c.Roots.First(r => Engine.Under(p, r) && !CI(p, r));
+                    return (c.MinAgeMinutes == 0 || t < now.AddMinutes(-c.MinAgeMinutes)) && (!checkBusy || BusyBy(c, root) == null);
                 }
             }
             catch { }
@@ -239,10 +367,13 @@ namespace CleanUninstaller
                 }
                 else
                 {
+                    var busyRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (c.Generic) foreach (var r in c.Roots) { var b = BusyBy(c, r); if (b != null) { busyRoots.Add(r); if (!res.Notes.Contains(b + " — 건너뜀")) res.Notes.Add(b + " — 건너뜀"); } }
                     foreach (var f in c.Files.Where(x => x.On))
                     {
                         if (t.IsCancellationRequested) break;
-                        if (!StillOk(c, f, now)) { res.Skipped++; continue; }
+                        if (c.Generic && busyRoots.Any(r => Engine.Under(f.Path, r))) { res.Skipped++; continue; }
+                        if (!StillOk(c, f, now, false)) { res.Skipped++; continue; }
                         try
                         {
                             if (c.ToRecycle)

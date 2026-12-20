@@ -56,7 +56,7 @@ namespace CleanUninstaller
                 {
                     bool on; if (!cChecked.TryGetValue(c.Id, out on)) on = c.DefaultOn;
                     string size = !c.Scanned ? "" : FolderAnalysis.Size(c.Bytes), count = !c.Scanned ? "" : c.Count.ToString("N0");
-                    string note = c.Note + (c.Admin && !admin ? " (관리자 권한 필요)" : "") + (c.Error.Length > 0 ? " — 오류: " + c.Error : "");
+                    string note = c.Note + (c.Admin && !admin ? " (관리자 권한 필요)" : "") + (c.Error.Length > 0 ? " — 오류: " + c.Error : "") + (c.Skips.Count > 0 ? " — " + string.Join(", ", c.Skips) : "");
                     if (c.Id == "downloads" && c.Scanned) { int inst = c.Files.Count(f => f.Note.Length > 0); if (inst > 0) note += " — 설치된 프로그램 것 " + inst + "개"; }
                     var it = new ListViewItem(new[] { c.Title, size, count, c.How, note }) { Tag = c, Checked = on, ToolTipText = note };
                     if (c.Scanned && c.Count == 0 && c.Bytes == 0) it.ForeColor = Color.Gray;
@@ -118,7 +118,7 @@ namespace CleanUninstaller
         /// <summary>화면 시험(I4)용 보기 자료.</summary>
         internal void ShowCleanSample()
         {
-            var sizes = new Dictionary<string, long[]> { { "usertemp", new[] { 1288490188L, 3412 } }, { "wintemp", new[] { 356515840L, 214 } }, { "dumps", new[] { 2254857830L, 7 } }, { "thumbs", new[] { 188743680L, 12 } }, { "recycle", new[] { 4831838208L, 23 } }, { "downloads", new[] { 734003200L, 3 } } };
+            var sizes = new Dictionary<string, long[]> { { "usertemp", new[] { 1288490188L, 3412 } }, { "wintemp", new[] { 356515840L, 214 } }, { "dumps", new[] { 2254857830L, 7 } }, { "thumbs", new[] { 188743680L, 12 } }, { "browser", new[] { 1610612736L, 5210 } }, { "shader", new[] { 943718400L, 880 } }, { "appcache", new[] { 412090368L, 1630 } }, { "wu", new[] { 2684354560L, 96 } }, { "recycle", new[] { 4831838208L, 23 } }, { "downloads", new[] { 734003200L, 3 } } };
             foreach (var c in cats)
             {
                 c.Files.Clear(); c.Scanned = true;
@@ -129,7 +129,7 @@ namespace CleanUninstaller
                     c.Files.Add(new CleanFile { Path = @"C:\Users\Woon\Downloads\OldGame_Installer.msi", Bytes = 619708416, Time = new DateTime(2025, 11, 30) });
                     Cleaner.Recount(c);
                 }
-                else { c.Bytes = sizes[c.Id][0]; c.Count = (int)sizes[c.Id][1]; }
+                else { c.Bytes = sizes[c.Id][0]; c.Count = (int)sizes[c.Id][1]; c.Skips.Clear(); if (c.Id == "browser") c.Skips.Add("Edge 실행 중 — 건너뜀"); }
             }
             FillClean();
         }

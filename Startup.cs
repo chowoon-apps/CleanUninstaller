@@ -30,11 +30,18 @@ namespace CleanUninstaller
                 if (list == null) return false;
                 var keep = new List<string>(); bool removed = false;
                 for (int i = 0; i < list.Length; i++)
-                    if (!removed && CI.Equals(list[i], @"\??\" + src) && i + 1 < list.Length) { removed = true; i++; } else keep.Add(list[i]);
+                    if (!removed && PendingIs(list[i], src) && i + 1 < list.Length) { removed = true; i++; } else keep.Add(list[i]);
                 if (!removed) return false;
                 if (keep.Count == 0) k.DeleteValue("PendingFileRenameOperations", false); else k.SetValue("PendingFileRenameOperations", keep.ToArray(), RegistryValueKind.MultiString);
                 return true;
             }
+        }
+
+        /// <summary>예약 목록 한 줄이 이 파일인지. 새 Windows는 앞에 "*1"(플래그), 덮어쓰기 대상은 "!"를 붙입니다(0.8.0 시험 서버에서 확인).</summary>
+        static bool PendingIs(string entry, string src)
+        {
+            var e = Regex.Replace(entry ?? "", @"^\*\d+", "").TrimStart('!');
+            return CI.Equals(e, @"\??\" + src);
         }
 
         /// <summary>재부팅 이동 예약이 지금 등록되어 있는지(시험·표시용).</summary>
@@ -43,7 +50,7 @@ namespace CleanUninstaller
             using (var b = Base(RegistryHive.LocalMachine, RegistryView.Registry64)) using (var k = b.OpenSubKey(SessionManager))
             {
                 var list = k == null ? null : k.GetValue("PendingFileRenameOperations") as string[];
-                return list != null && list.Any(x => CI.Equals(x, @"\??\" + src));
+                return list != null && list.Any(x => PendingIs(x, src));
             }
         }
 

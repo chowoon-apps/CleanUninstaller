@@ -27,7 +27,9 @@ namespace CleanUninstaller
 
         internal static readonly Regex KnownTemp = new Regex(@"^(is-[A-Za-z0-9]{5}\.tmp|_iu[A-Za-z0-9]{5}\.tmp|~nsu[A-Za-z0-9]*\.tmp|ns[a-z][A-Za-z0-9]{4}\.tmp)$", RegexOptions.IgnoreCase);
 
-        public static string TempDir() { return Engine.Canon(Path.GetTempPath()); }
+        /// <summary>시험용: 임시 폴더 위치를 바꿔 볼 때만 씀(평소 null).</summary>
+        internal static string TempOverride;
+        public static string TempDir() { return TempOverride != null ? Engine.Canon(TempOverride) : Engine.Canon(Path.GetTempPath()); }
 
         public static UninstallTrace Begin() { return Begin(TempDir()); }
 
@@ -123,15 +125,15 @@ namespace CleanUninstaller
             if (!NoLink(h.Path)) return Block(out why, "연결 경로 포함");
             if (!CI.Equals(Canon(Path.GetDirectoryName(h.Path)), UninstallTrace.TempDir())) return Block(out why, "사용자 임시 폴더 바로 아래가 아님");
             if (Overlap(h.Path, Canon(Data))) return Block(out why, "CleanUninstaller 자체 폴더");
-            if (!SameVolume(h.Path, BackupRoot)) return Block(out why, "다른 드라이브 — 안전한 격리 이동 미지원");
             var parts = (h.Target ?? "").Split('|'); long ticks;
             if (parts.Length < 2 || !long.TryParse(parts[0], out ticks)) return Block(out why, "제거 시각 기록 없음");
             DateTime created; try { created = dir ? Directory.GetCreationTime(h.Path) : File.GetCreationTime(h.Path); } catch { return Block(out why, "만든 시각 확인 불가"); }
             if (created < new DateTime(ticks).AddSeconds(-2)) return Block(out why, "제거 시작 전에 있던 항목");
             var run = c.RunningUnder(h.Path, !dir); if (run != null) return Block(out why, "실행 중인 프로세스: " + Path.GetFileName(run));
-            if (parts[1] == "실행") { why = "안전: 제거하는 동안 제거 프로그램이 이 임시 " + (dir ? "폴더" : "파일") + "에서 실행됨(남은 제거 프로그램 복사본)"; return Verdict.Safe; }
-            if (parts[1] == "이름") { why = "안전: 제거하는 동안 임시 폴더에 새로 생긴 제거 프로그램 작업 폴더(Inno·NSIS 이름 형식)"; return Verdict.Safe; }
-            why = "확인 필요: 제거하는 동안 임시 폴더에 새로 생긴 폴더(실행 파일 포함) — 같은 시각 다른 프로그램이 만들었을 수 있음";
+            string nb = Movable(h.Path) ? "" : " — 이 드라이브(램디스크 등)는 백업 보관이 안 돼 백업 없이 삭제";
+            if (parts[1] == "실행") { why = "안전: 제거하는 동안 제거 프로그램이 이 임시 " + (dir ? "폴더" : "파일") + "에서 실행됨(남은 제거 프로그램 복사본)" + nb; return Verdict.Safe; }
+            if (parts[1] == "이름") { why = "안전: 제거하는 동안 임시 폴더에 새로 생긴 제거 프로그램 작업 폴더(Inno·NSIS 이름 형식)" + nb; return Verdict.Safe; }
+            why = "확인 필요: 제거하는 동안 임시 폴더에 새로 생긴 폴더(실행 파일 포함) — 같은 시각 다른 프로그램이 만들었을 수 있음" + nb;
             return Verdict.Confirm;
         }
     }

@@ -14,7 +14,7 @@ namespace CleanUninstaller
         TabPage pageStartup;
         ListView sList;
         Label sSummary;
-        Button sOff, sOn, sBroken, sOpen;
+        Button sOff, sOn, sBroken, sOpen, sUndo;
         List<StartupItem> startupItems = new List<StartupItem>();
 
         void BuildStartupTab()
@@ -26,9 +26,12 @@ namespace CleanUninstaller
             sOn = new Button { Text = "켜기", Width = 70, Height = 30, Left = 178, Top = 6, Enabled = false };
             sBroken = new Button { Text = "끊어진 항목 정리", Width = 130, Height = 30, Left = 254, Top = 6, Enabled = false };
             sOpen = new Button { Text = "파일 위치", Width = 80, Height = 30, Left = 390, Top = 6, Enabled = false };
-            sSummary = new Label { Left = 478, Top = 4, Height = 50, Width = 380, Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top, AutoEllipsis = true,
+            sUndo = new Button { Text = "되돌리기", Width = 80, Height = 30, Left = 476, Top = 6, Enabled = false };
+            sUndo.Click += (s, e) => StartupUndo();
+            tips.SetToolTip(sUndo, "이번에 이 창에서 끄거나 켠 항목만 원래대로 되돌립니다(시작 프로그램에는 정해진 기본값이 없음).");
+            sSummary = new Label { Left = 562, Top = 4, Height = 50, Width = 300, Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top, AutoEllipsis = true,
                 Text = "Windows가 켜질 때 함께 실행되는 프로그램입니다. [끄기]는 지우지 않고 실행만 막습니다(작업 관리자와 같은 방식, [켜기]로 되돌림)." };
-            top.Controls.AddRange(new Control[] { refresh, sOff, sOn, sBroken, sOpen, sSummary });
+            top.Controls.AddRange(new Control[] { refresh, sOff, sOn, sBroken, sOpen, sUndo, sSummary });
             sList = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = true, ShowItemToolTips = true };
             sList.Columns.Add("이름", 220); sList.Columns.Add("상태", 80); sList.Columns.Add("실행 파일", 360); sList.Columns.Add("위치", 200);
             sList.SelectedIndexChanged += (s, e) => StartupButtons();
@@ -41,6 +44,7 @@ namespace CleanUninstaller
             tips.SetToolTip(sOn, "꺼 둔 항목을 다시 켭니다.");
             tips.SetToolTip(sBroken, "실행 파일이 없어진 항목만 백업한 뒤 정리합니다. [도구 → 백업 관리]에서 되돌릴 수 있습니다.");
             pageStartup.Controls.Add(sList); pageStartup.Controls.Add(top);
+            FillColumn(sList, 2, 1); // I8
         }
 
         List<StartupItem> StartupSelected() { return sList.SelectedItems.Cast<ListViewItem>().Select(i => (StartupItem)i.Tag).ToList(); }
@@ -51,6 +55,7 @@ namespace CleanUninstaller
             sOff.Enabled = sel.Any(i => i.Enabled && !i.Missing); sOn.Enabled = sel.Any(i => !i.Enabled);
             sOpen.Enabled = sel.Count == 1;
             sBroken.Enabled = startupItems.Any(i => i.Missing);
+            sUndo.Enabled = startupOriginal.Count > 0;
         }
 
         string StartupStatusLine()
@@ -70,7 +75,7 @@ namespace CleanUninstaller
                 if (i.Missing) it.ForeColor = Color.DarkOrange; else if (!i.Enabled) it.ForeColor = Color.Gray;
                 sList.Items.Add(it);
             }
-            sList.EndUpdate();
+            sList.EndUpdate(); FitNow(sList);
             StartupButtons();
             if (tabs != null && tabs.SelectedTab == pageStartup) status.Text = StartupStatusLine();
         }
@@ -80,7 +85,7 @@ namespace CleanUninstaller
             var sel = StartupSelected().Where(i => i.Enabled != on && !i.Missing).ToList();
             if (sel.Count == 0) return;
             var fail = new List<string>();
-            foreach (var i in sel) try { Startup.SetEnabled(i, on); } catch (Exception e) { fail.Add(i.Name + ": " + (e is UnauthorizedAccessException ? "관리자 권한 필요" : e.Message)); }
+            foreach (var i in sel) try { if (!startupOriginal.ContainsKey(StartupId(i))) startupOriginal[StartupId(i)] = i.Enabled; Startup.SetEnabled(i, on); } catch (Exception e) { fail.Add(i.Name + ": " + (e is UnauthorizedAccessException ? "관리자 권한 필요" : e.Message)); }
             if (fail.Count > 0) Info("바꾸지 못한 항목:\r\n" + string.Join("\r\n", fail));
             LoadStartup();
         }
@@ -99,6 +104,7 @@ namespace CleanUninstaller
             }
             catch (Exception e) { Engine.Log(e.ToString()); Info("정리 오류: " + e.Message); }
             LoadStartup();
+            OfferReboot();
         }
     }
 }

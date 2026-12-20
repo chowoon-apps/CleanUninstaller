@@ -47,7 +47,7 @@ namespace CleanUninstaller
     /// 이 목록에서 바로 지우지 않고, [흔적 검사로 확인] 또는 [선택한 흔적 정리…](N12)를 거쳐야 정리됩니다.
     /// 0.6.0: 게임 세이브 연결(N13), 원래 프로그램 이름 표(N14a), 포터블 프로그램 감지(N8), 추천 단계(N14).
     /// </summary>
-    static class Orphans
+    static partial class Orphans
     {
         public sealed class Item { public FolderStat Stat; public string Vendor = ""; public Verdict Verdict; public string Why; public Tier Tier = Tier.Judge; public string Alias = ""; }
         /// <summary>주인이 확인되어 목록에서 뺀 폴더(보고서용).</summary>
@@ -538,6 +538,7 @@ namespace CleanUninstaller
         {
             var map = new Dictionary<Hit, Tier>();
             foreach (var h in r.Hits) map[h] = ForHit(h);
+            RaiseRegistry(map, r.Hits, DateTime.Now); // I10
             return map;
         }
 

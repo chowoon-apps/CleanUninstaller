@@ -112,6 +112,7 @@ namespace CleanUninstaller
         /// <summary>N1 (0.8.0): 백업 폴더와 같은 드라이브이거나, 다른 고정 디스크(D: 등)면 그 드라이브 안 백업 폴더로 옮길 수 있음. 이동식·네트워크 드라이브는 안 됨.</summary>
         internal static bool Movable(string p)
         {
+            if (MovableTest != null) return MovableTest(p);
             if (SameVolume(p, BackupRoot)) return true;
             try { var root = Path.GetPathRoot(p); return !string.IsNullOrEmpty(root) && root.Length == 3 && new DriveInfo(root).DriveType == DriveType.Fixed; } catch { return false; }
         }
@@ -747,6 +748,13 @@ namespace CleanUninstaller
                     else c.Running = RunningImages();
                     string why; if (Judge(h, c, out why) == Verdict.Blocked) throw new Exception("재검증 실패: " + why);
                     var e = new Backup { Kind = h.Kind, Path = h.Path, BackupName = Guid.NewGuid().ToString("N"), Hive = h.Hive.ToString(), View = h.View.ToString(), State = "prepared" };
+                    if ((h.Kind == "폴더" || h.Kind == "파일") && NoBackupTrace(h))
+                    {
+                        // I12: 램디스크 등 보관할 수 없는 드라이브의 임시 폴더 — 제거 프로그램 복사본이라 백업 없이 삭제
+                        if (h.Kind == "폴더") Directory.Delete(h.Path, true); else File.Delete(h.Path);
+                        done++; details.Add("삭제(백업 없음): " + h.Kind + " " + h.Path + " — 임시 폴더의 제거 프로그램 복사본"); Log(details.Last());
+                        continue;
+                    }
                     if (h.Kind == "폴더")
                     {
                         CheckTree(h.Path);
@@ -765,7 +773,7 @@ namespace CleanUninstaller
                         {
                             // P2-B: 사용 중이라 못 옮기면 재부팅 때 백업 위치로 옮기도록 예약(삭제 예약이 아니라 이동 예약 — 복원 가능)
                             if (!MoveFileEx(h.Path, StoredAt(e, dir), 4 /*MOVEFILE_DELAY_UNTIL_REBOOT*/)) throw new Exception("사용 중 — 재부팅 이동 예약 실패");
-                            e.State = "reboot-pending"; Manifest(dir, entries);
+                            e.State = "reboot-pending"; Manifest(dir, entries); NeedReboot("사용 중이던 파일을 재부팅 때 백업으로 옮기도록 예약: " + Path.GetFileName(h.Path));
                             done++; details.Add("예약: " + h.Kind + " " + h.Path + " — 사용 중이라 다음 재부팅 때 백업으로 옮김"); Log(details.Last());
                             continue;
                         }
@@ -804,7 +812,7 @@ namespace CleanUninstaller
                             e.State = "moved"; Manifest(dir, entries);
                             bool gone = false;
                             for (int i = 0; i < 20 && !gone; i++) { using (var b = Base(hive, view)) using (var k = b.OpenSubKey(h.Path)) gone = k == null; if (!gone) Thread.Sleep(250); }
-                            if (!gone) details.Add("알림: " + name + " 서비스는 삭제 예약됨 — 재부팅 후 완전히 사라집니다.");
+                            if (!gone) { details.Add("알림: " + name + " 서비스는 삭제 예약됨 — 재부팅 후 완전히 사라집니다."); NeedReboot("서비스 삭제 예약: " + name); }
                         }
                         else
                         {
@@ -814,6 +822,7 @@ namespace CleanUninstaller
                         }
                     }
                     else throw new Exception("지원하지 않는 정리");
+                    if (h.Kind == "연결 등록" && Regex.IsMatch(h.Path, @"\\(CLSID|shell)\\", RegexOptions.IgnoreCase)) NeedExplorer("오른쪽 클릭 메뉴·COM 등록 정리: 탐색기를 다시 시작하면 완전히 빠짐");
                     done++; details.Add("성공: " + h.Kind + " " + h.Path); Log(details.Last());
                 }
                 catch (Exception ex) { fail++; details.Add("실패: " + h.Kind + " " + h.Path + " / " + ex.Message); Log(details.Last()); }
@@ -1098,7 +1107,7 @@ namespace CleanUninstaller
                             else if (line.StartsWith("\"-") || line.StartsWith("[-")) throw new Exception("삭제 명령 금지");
                         }
                         if (!header || Reg("import " + Q(src) + " /reg:" + (v == RegistryView.Registry32 ? "32" : "64")) != 0) throw new Exception("복원 실패");
-                        if (e.Kind == "서비스") reboot = true;
+                        if (e.Kind == "서비스") { reboot = true; NeedReboot("서비스 복원: 재부팅 뒤 다시 등록됨 — " + e.Path.Substring(e.Path.LastIndexOf('\\') + 1)); }
                     }
                     else throw new Exception("종류 오류");
                     e.State = "restored"; Manifest(dir, entries);

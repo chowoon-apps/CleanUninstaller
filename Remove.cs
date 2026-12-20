@@ -53,15 +53,14 @@ namespace CleanUninstaller
 
         async Task RemoveSelected(bool batch, bool unused, bool? preset = null)
         {
-            if (busy) return;
-            var chosen = Selected(); if (chosen.Count == 0) return;
+            List<App> chosen; if (!Ready(out chosen)) return; // I11: 조용히 끝나지 않게
             if (!batch && chosen.Count > 1) batch = true;
             if (chosen.Any(a => a.Protected)) { Info("보호 항목이 선택되어 있습니다. 선택을 해제하세요."); return; }
             bool? mode = preset ?? AskMode(chosen);
             if (mode == null) return;
             bool precise = mode.Value;
             Engine.Log("제거 방식: " + (precise ? "정밀 제거" : "일반 제거") + " — " + string.Join(", ", chosen.Select(x => x.Name)));
-            if (precise && chosen.Count > 1) { await RemoveManyPrecise(chosen, batch); await Reload(); return; }
+            if (precise && chosen.Count > 1) { await RemoveManyPrecise(chosen, batch); await Reload(); OfferReboot(); return; }
             foreach (var a in chosen)
             {
                 try
@@ -76,7 +75,7 @@ namespace CleanUninstaller
                         else Info("제거 종료 코드: " + exit + "\r\n추가 정리는 자동 실행하지 않습니다.");
                         continue;
                     }
-                    if (exit == 3010 || exit == 1641) { Info("재부팅이 필요한 상태입니다. 재부팅 뒤 잔여물을 확인하세요."); continue; }
+                    if (exit == 3010 || exit == 1641) { Engine.NeedReboot("제거 프로그램이 재부팅이 필요하다고 알림: " + a.Name + " — 재부팅 뒤 [도구 → 삭제된 프로그램 흔적 검사]"); continue; }
                     await Reload();
                     if (!a.Store && precise) { await RemoveChildren(a, batch); await Inspect(a, false, true, trace); }
                     else Info("일반 제거 종료 코드: " + exit + "\r\n설치 목록을 갱신했습니다.");
@@ -90,6 +89,7 @@ namespace CleanUninstaller
                 }
             }
             await Reload();
+            OfferReboot();
         }
 
         /// <summary>남은 하위 MSI 구성요소(확인된 것만) 정상 제거를 한 번 묻습니다.</summary>
@@ -132,7 +132,7 @@ namespace CleanUninstaller
                 {
                     var trace = a.Store ? null : UninstallTrace.Begin();
                     var exit = await Run("제거 " + i + "/" + chosen.Count + ": " + a.Name, false, (t, p) => RunUninstall(a, quiet, trace));
-                    if (exit == 3010 || exit == 1641) { skipped.Add(a.Name + " — 재부팅 필요: 재부팅 뒤 [도구 → 삭제된 프로그램 흔적 검사]로 확인"); continue; }
+                    if (exit == 3010 || exit == 1641) { skipped.Add(a.Name + " — 재부팅 필요: 재부팅 뒤 [도구 → 삭제된 프로그램 흔적 검사]로 확인"); Engine.NeedReboot("제거 프로그램이 재부팅이 필요하다고 알림: " + a.Name); continue; }
                     if (exit != 0) { skipped.Add(a.Name + " — 제거 종료 코드 " + exit + "(취소 또는 실패): 흔적 검사 안 함"); continue; }
                     if (a.Store) { skipped.Add(a.Name + " — 스토어 앱: Windows가 정리하므로 흔적 검사 안 함"); continue; }
                     await Reload();
@@ -159,7 +159,7 @@ namespace CleanUninstaller
                         picked = d.Chosen;
                     }
                     int keep = picked.Count(h => tiers.ContainsKey(h) && tiers[h] == Tier.Keep), confirm = picked.Count(h => h.Verdict == Verdict.Confirm), svc = picked.Count(h => h.Kind == "서비스");
-                    if (!Ask("선택한 " + picked.Count + "개 항목을 백업 후 정리할까요?" + (confirm > 0 ? "\r\n확인 필요 항목 " + confirm + "개가 포함되어 있습니다." : "") + (keep > 0 ? "\r\n주의: 유지 권장 항목 " + keep + "개(게임 저장 등)가 포함되어 있습니다." : "") + (svc > 0 ? "\r\n서비스 " + svc + "개를 중지한 뒤 삭제합니다." : "") + "\r\n모든 항목은 백업 후 정리되며 [도구 → 백업 관리]으로 되돌릴 수 있습니다.")) break;
+                    if (!Ask("선택한 " + picked.Count + "개 항목을 백업 후 정리할까요?" + (confirm > 0 ? "\r\n확인 필요 항목 " + confirm + "개가 포함되어 있습니다." : "") + (keep > 0 ? "\r\n주의: 유지 권장 항목 " + keep + "개(게임 저장 등)가 포함되어 있습니다." : "") + (svc > 0 ? "\r\n서비스 " + svc + "개를 중지한 뒤 삭제합니다." : "") + "\r\n모든 항목은 백업 후 정리되며 [도구 → 백업 관리]으로 되돌릴 수 있습니다." + Engine.NoBackupNote(picked))) break;
                     var result = await Run("백업 및 정리", false, (t, p) => Engine.Cleanup(picked, Engine.Desktop(t), p));
                     result += await OfferEmpty(await Run("빈 제작사 폴더 확인", false, (t, p) => Engine.EmptyParents(picked, Engine.Desktop(t))));
                     rep = await Run("정리 후 재검사", true, (t, p) => ScanMany(done, t, p));
@@ -175,7 +175,7 @@ namespace CleanUninstaller
         /// <summary>U5 [삭제해도 될까?] (Ctrl+I): 근거를 모아 판단 카드를 보여 주고, [정밀 제거]를 누르면 바로 정밀 제거.</summary>
         async Task AdviceSelected()
         {
-            var a = Selected().FirstOrDefault(); if (a == null) return;
+            List<App> ch; if (!Ready(out ch)) return; var a = ch[0];
             Advice d;
             try { var apps = desktop.ToList(); d = await Run("삭제 판단 근거 확인: " + a.Name, false, (t, p) => Advisor.Make(a, apps, DateTime.Now)); }
             catch (Exception e) { Engine.Log(e.ToString()); Info("판단 근거 확인 오류: " + e.Message); return; }

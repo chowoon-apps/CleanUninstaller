@@ -92,6 +92,7 @@ namespace CleanUninstaller
             fOrphan = MakeList("남은 흔적 — 이미 지운 프로그램이 남긴 폴더(지금 설치된 프로그램과 연결 안 됨)", 300, "추천", 75, "원래 프로그램(추정)", 110, "실제 크기", 75, "마지막 변경", 80, "판정", 70, "이유", 220);
             foreach (int i in new[] { 1, 2, 5, 6 }) fOrphan.Columns[i].TextAlign = HorizontalAlignment.Left;
             fOrphan.CheckBoxes = true; fOrphan.SmallImageList = Tiers.Images();
+            FillColumn(fOrphan, 0, 2); // I8: 경로 열이 남는 너비를 채움(창 크기를 바꿔도), 원래 프로그램 열은 내용에 맞춤
             fOrphan.ItemCheck += (s, e) =>
             {
                 var o = OrphanOf(fOrphan.Items[e.Index]);
@@ -110,6 +111,7 @@ namespace CleanUninstaller
             bScan.Click += async (s, e) => await AnalyzeFolders();
             tips.SetToolTip(bScan, "이미 지운 프로그램이 남긴 폴더를 찾습니다(F5). 아무것도 지우지 않습니다.");
             tips.SetToolTip(bRec, "초록(정리 추천) 항목만 한 번에 체크합니다.");
+            tips.SetToolTip(bNone, "체크를 모두 풉니다(처음 상태 = 기본값).");
             tips.SetToolTip(bClean, "체크한(또는 선택한) 흔적을 검사해 결과창 하나로 보여 줍니다. 결과창에서 다시 골라야 정리되며, 모두 백업 후 정리합니다.");
             fOrphan.KeyDown += (s, e) => { if (e.Control && e.KeyCode == Keys.A) { foreach (ListViewItem it in fOrphan.Items) it.Selected = true; e.Handled = true; e.SuppressKeyPress = true; } };
             fOrphanInfo = new Label { AutoSize = true, Padding = new Padding(6, 8, 0, 0) };
@@ -240,6 +242,7 @@ namespace CleanUninstaller
                 else if (h.Kind == "바로가기" && h.Target.Length > 3 && Engine.State(Engine.Canon(h.Target)) == "없음") t = Tier.Recommend;
                 map[h] = t;
             }
+            Orphans.RaiseRegistry(map, merged.Hits, DateTime.Now); // I10
             return map;
         }
 
@@ -287,6 +290,7 @@ namespace CleanUninstaller
             catch (OperationCanceledException) { Info("검사를 취소했습니다. 추가 삭제하지 않았습니다."); }
             catch (Exception e) { Engine.Log(e.ToString()); Info("묶음 검사 오류: " + e.Message); }
             if (cleaned) { await Reload(); if (folderRep != null) fSummary.Text = FolderSummary() + "\r\n정리한 폴더는 목록에서 뺐습니다. 다른 결과까지 새로 보려면 [분석 시작]을 다시 누르세요."; }
+            OfferReboot();
         }
 
         /// <summary>N3: 정리 뒤 비게 된 제작사 폴더를 함께 정리할지 한 번 묻습니다(빈 폴더만, 백업 기록 후 정리 — 복원 가능).</summary>
@@ -346,7 +350,7 @@ namespace CleanUninstaller
                 fOrphan.Items.Add(it);
             }
             var os = (Sorter)fOrphan.ListViewItemSorter; os.Col = 1; os.Desc = false; // 정리 추천 → 직접 판단 → 유지 권장 → 정리 불가, 같은 단계는 큰 순서
-            fOrphan.Sort(); FitFirstColumn(fOrphan); fOrphan.EndUpdate(); UpdateOrphanInfo();
+            fOrphan.Sort(); fOrphan.EndUpdate(); FitNow(fOrphan); UpdateOrphanInfo();
         }
 
         string OrphanStatusLine()

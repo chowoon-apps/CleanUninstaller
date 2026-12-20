@@ -25,6 +25,10 @@ namespace CleanUninstaller
         readonly string title;
         readonly List<string> skipped;
         readonly bool partial;
+        Action resetDefault;
+        internal void ResetDefault() { if (resetDefault != null) resetDefault(); }
+        internal void TestUncheck() { foreach (ListViewItem it in list.Items) it.Checked = false; }
+        internal int CheckedCount { get { return list.CheckedItems.Count; } }
         readonly bool tiered; // 추천 단계 표시(묶음 결과창, 0.6.1부터 제거 후 결과창도)
         readonly bool preSafe; // U1 일괄 정밀 제거 결과(묶음): 안전 항목 미리 체크(단일 제거 후 결과창과 같게)
         bool bulk;
@@ -123,7 +127,11 @@ namespace CleanUninstaller
                 if (tiered && hits.Any(h => h.Allowed && TierOf(h) == Tier.Keep) && MessageBox.Show(this, "유지 권장 항목 " + hits.Count(h => h.Allowed && TierOf(h) == Tier.Keep) + "개도 함께 선택됩니다. 계속할까요?", "전체 선택", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 bulk = true; try { foreach (ListViewItem it in list.Items) if (((Hit)it.Tag).Allowed) it.Checked = true; } finally { bulk = false; }
             };
-            panel.Controls.AddRange(new Control[] { close, del, detail, none, all });
+            var initial = new HashSet<Hit>(list.Items.Cast<ListViewItem>().Where(i => i.Checked).Select(i => (Hit)i.Tag));
+            var def = new Button { Text = "기본값", Width = 80 };
+            resetDefault = () => { bulk = true; try { foreach (ListViewItem it in list.Items) it.Checked = initial.Contains((Hit)it.Tag); } finally { bulk = false; } };
+            def.Click += (s, e) => resetDefault();
+            panel.Controls.AddRange(new Control[] { close, del, detail, none, all, def });
             if (tiered)
             {
                 var rec = new Button { Text = "추천 항목 모두 선택", Width = 150, Image = list.SmallImageList.Images[(int)Tier.Recommend], TextImageRelation = TextImageRelation.ImageBeforeText };
@@ -136,6 +144,7 @@ namespace CleanUninstaller
             tips.SetToolTip(del, "체크한 항목을 백업한 뒤 정리합니다. [도구 → 백업 관리]에서 되돌릴 수 있습니다.");
             tips.SetToolTip(all, "정리할 수 있는 항목을 모두 체크합니다(회색 '정리 불가'는 제외).");
             tips.SetToolTip(detail, "검사한 범위와 검사에서 뺀 항목을 봅니다.");
+            tips.SetToolTip(def, "체크를 처음 상태(창이 열렸을 때)로 되돌립니다.");
             if (dark) { BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro; list.BackColor = Color.FromArgb(30, 30, 30); list.ForeColor = Color.Gainsboro; }
             UpdateHead();
             Ui.Fit(this, true);
@@ -155,7 +164,7 @@ namespace CleanUninstaller
                     "선택 " + chosen + "개" + (keepChosen > 0 ? " (유지 권장 " + keepChosen + "개 포함)" : "") + " — 정리하면 모두 백업 후 옮기며 [도구 → 백업 관리]으로 되돌릴 수 있습니다.";
             }
             else
-                head.Text = app.Name + "\r\n" + (after ? "일반 제거 완료 / " : "") + "발견 후보 " + hits.Count + "개 (안전 " + safe + " · 확인 필요 " + confirm + " · 정리 불가 " + blocked + ") / 조회 오류 " + report.Errors + "개" + (report.Truncated ? " / 일부 미검사" : "") + "\r\n" +
+                head.Text = app.Name + "\r\n" + (after ? "제거 완료 / " : "") + "발견 후보 " + hits.Count + "개 (안전 " + safe + " · 확인 필요 " + confirm + " · 정리 불가 " + blocked + ") / 조회 오류 " + report.Errors + "개" + (report.Truncated ? " / 일부 미검사" : "") + "\r\n" +
                     (hits.Count == 0 ? "검사 범위 내 잔여물 발견 없음. 완전 제거 보장은 아닙니다." :
                      "안전 항목은 미리 선택되어 있습니다. 주황색(확인 필요)은 이유를 보고 직접 선택하세요. 회색은 이유 열을 확인하세요." + (tiered ? " 초록 동그라미(정리 추천)는 [추천 항목 모두 선택]으로 한 번에 고를 수 있습니다." : "") + " 선택 " + chosen + "개");
             del.Enabled = chosen > 0;

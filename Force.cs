@@ -62,7 +62,7 @@ namespace CleanUninstaller
     {
         async Task ForceSelected()
         {
-            var a = Selected().FirstOrDefault(); if (a == null || busy) return;
+            List<App> ch; if (!Ready(out ch)) return; var a = ch[0];
             await ForceRemove(a, null);
         }
 

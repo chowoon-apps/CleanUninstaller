@@ -57,7 +57,8 @@ namespace CleanUninstaller
                 V071RuleTests(ok);
                 V080RuleTests(ok);
                 V090RuleTests(ok);
-                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); OrphanTests(ok, log, apps); V060FixtureTests(ok, log, apps); V060BatchTests(ok, log); V062FixtureTests(ok, log, apps); ok("(시작) U4 제거 중 흔적 시험"); V062TraceTests(ok, log); ok("(시작) B1 정확도 시험"); BenchTests(ok, log); ok("(시작) PC 정리 시험"); V070CleanTests(ok, log); ok("(시작) 캐시 정리 시험"); V071CacheTests(ok, log); ok("(시작) 0.8.0 시험"); V080Tests(ok, log, apps); ok("(시작) 강제 제거 시험"); V090ForceTests(ok, log); }
+                V101RuleTests(ok);
+                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); OrphanTests(ok, log, apps); V060FixtureTests(ok, log, apps); V060BatchTests(ok, log); V062FixtureTests(ok, log, apps); ok("(시작) U4 제거 중 흔적 시험"); V062TraceTests(ok, log); ok("(시작) B1 정확도 시험"); BenchTests(ok, log); ok("(시작) PC 정리 시험"); V070CleanTests(ok, log); ok("(시작) 캐시 정리 시험"); V071CacheTests(ok, log); ok("(시작) 0.8.0 시험"); V080Tests(ok, log, apps); ok("(시작) 강제 제거 시험"); V090ForceTests(ok, log); ok("(시작) 1.0.1 시험"); V101RegistryTests(ok, log); V101TempDriveTests(ok, log); }
                 else log.AppendLine("INFO 정리·복원 시험 생략 (CU_SELFTEST_FIXTURES=1 일 때만 실행)");
 
                 using (var f = new MainForm()) { var h = f.Handle; Check(f.Text == AppInfo.Title, "창 제목"); }
@@ -949,6 +950,7 @@ namespace CleanUninstaller
 
         static void ScreensBody(string dir, Action<string> ok, StringBuilder log)
         {
+            ok("(시작) 1.0.1 화면 동작 시험"); V101UiTests(ok);
             var apps = new List<App> {
                 new App { Name = "Brave", Publisher = "Brave Software Inc", Version = "159.1.101.67", Date = "20261026", Size = 1140000, Key = "S1", LastRun = DateTime.Now.AddDays(-1), LastRunSource = "실행 기록" },
                 new App { Name = "Total War WARHAMMER III MULTi13 - ElAmigos 버전 7.2.0", Publisher = "SEGA", Version = "7.2.0", Date = "20261206", Size = 98000000, Key = "S2" },
@@ -1005,6 +1007,7 @@ namespace CleanUninstaller
                 var card2 = Advisor.Make(new App { Name = "Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.44.35211", Publisher = "Microsoft Corporation", Version = "14.44.35211.0", Protected = true }, apps, DateTime.Now, new List<string>(), "유효", "Microsoft Corporation", new List<string>());
                 using (var f = new AdviceForm(card2, false)) { shot(f, "8-advice-keep"); f.Close(); }
                 using (var f = new HelpForm(false)) { shot(f, "10-help"); f.Close(); }
+                using (var f = MainForm.RebootDialog(new List<string> { "사용 중이던 파일을 재부팅 때 백업으로 옮기도록 예약: Total War WARHAMMER III.lnk", "서비스 삭제 예약: ZqUpdateSvc", "오른쪽 클릭 메뉴·COM 등록 정리: 탐색기를 다시 시작하면 적용" }, true, false, new System.Drawing.Font("Segoe UI", 9f), false)) { shot(f, "11-reboot"); f.Close(); }
                 var batchRep = Engine.MergeReports(new[] { rep });
                 using (var f = new ResultForm("프로그램 2개 정밀 제거 완료 — 남은 흔적 (제외 1개)", batchRep, false, tiers, new List<string> { "Old Tool — 제거 종료 코드 1602(취소 또는 실패): 흔적 검사 안 함" })) { shot(f, "9-result-uninstall-many"); f.Close(); }
             }

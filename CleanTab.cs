@@ -25,9 +25,12 @@ namespace CleanUninstaller
             cScan = new Button { Text = "검사", Width = 90, Height = 30, Left = 6, Top = 6 };
             cClean = new Button { Text = "선택 항목 정리", Width = 120, Height = 30, Left = 102, Top = 6, Enabled = false };
             cDetail = new Button { Text = "자세히", Width = 80, Height = 30, Left = 228, Top = 6, Enabled = false };
-            cSummary = new Label { Left = 316, Top = 4, Height = 50, Width = 540, Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top, AutoEllipsis = true,
+            var cDefault = new Button { Text = "기본값", Width = 70, Height = 30, Left = 314, Top = 6 };
+            cDefault.Click += (s, e) => CleanDefaults();
+            tips.SetToolTip(cDefault, "체크를 처음 상태로: 정리 추천 항목만 체크(셰이더·휴지통·다운로드 해제), [자세히]에서 뺀 파일도 다시 포함");
+            cSummary = new Label { Left = 392, Top = 4, Height = 50, Width = 540, Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top, AutoEllipsis = true,
                 Text = "[검사]를 누르면 정리할 수 있는 크기를 셉니다(아무것도 지우지 않음). 체크한 항목만 [선택 항목 정리]로 정리합니다." };
-            top.Controls.AddRange(new Control[] { cScan, cClean, cDetail, cSummary });
+            top.Controls.AddRange(new Control[] { cScan, cClean, cDetail, cDefault, cSummary });
             cList = new ListView { Dock = DockStyle.Fill, View = View.Details, CheckBoxes = true, FullRowSelect = true, HideSelection = false, MultiSelect = false, ShowItemToolTips = true };
             cList.Columns.Add("항목", 230); cList.Columns.Add("크기", 90, HorizontalAlignment.Right); cList.Columns.Add("파일", 70, HorizontalAlignment.Right); cList.Columns.Add("정리 방법", 170); cList.Columns.Add("설명", 520);
             cList.HandleCreated += (s, e) => cList.BeginInvoke(new Action(() => { cReady = true; FillClean(); }));
@@ -41,6 +44,7 @@ namespace CleanUninstaller
             tips.SetToolTip(cClean, "체크한 항목만 정리합니다. 임시·캐시는 다시 생기는 파일이라 영구 삭제, 다운로드 설치 파일은 휴지통으로 옮깁니다.");
             tips.SetToolTip(cDetail, "고른 항목의 파일 목록을 봅니다. 다운로드 설치 파일은 파일별로 뺄 수 있습니다.");
             pageClean.Controls.Add(cList); pageClean.Controls.Add(top);
+            FillColumn(cList, 4, 3); // I8: 설명 열이 남는 너비를 채움, 정리 방법 열은 내용에 맞춤
             FillClean();
         }
 
@@ -64,6 +68,7 @@ namespace CleanUninstaller
                 }
             }
             finally { cList.EndUpdate(); cFilling = false; }
+            FitNow(cList);
             CleanStatus();
         }
 

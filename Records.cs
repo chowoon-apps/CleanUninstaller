@@ -405,6 +405,7 @@ namespace CleanUninstaller
             if (x.Kind == RecordFile)
             {
                 var p = Canon(x.Key);
+                Func<string, bool> NoLink = q => File.Exists(q) || Directory.Exists(q) ? Engine.NoLink(q) : Engine.NoLink(Path.GetDirectoryName(q)); // 복원 때는 아직 없음 → 폴더 쪽 확인
                 if (CI.Equals(Path.GetDirectoryName(p), Canon(Pf))) return PfName.IsMatch(Path.GetFileName(p)) && NoLink(p);
                 if (CI.Equals(Path.GetDirectoryName(p), Canon(Gr))) return GrName.IsMatch(Path.GetFileName(p)) && NoLink(p);
                 if (CI.Equals(Path.GetDirectoryName(p), Canon(Rc))) return p.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && NoLink(p);

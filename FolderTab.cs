@@ -241,7 +241,7 @@ namespace CleanUninstaller
                     else if (targets.Any(x => x.Tier == Tier.Keep && Engine.Overlap(h.Path, Engine.Canon(x.Stat.Path)))) t = Tier.Keep;
                 }
                 else if (h.Kind == "바로가기" && h.Target.Length > 3 && Engine.State(Engine.Canon(h.Target)) == "없음") t = Tier.Recommend;
-                else if (Engine.IsRecordKind(h.Kind)) t = Tier.Recommend; // 1.1.0
+                else if (Engine.IsRecordKind(h.Kind) || h.Reason == Engine.BrokenReason || h.Reason == Engine.AutorunReason) t = Tier.Recommend; // 1.1.0: 기록·끊어진 등록
                 map[h] = t;
                 Engine.MarkLoss(h);
             }

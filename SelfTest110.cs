@@ -145,7 +145,7 @@ namespace CleanUninstaller
                 want("AMD 게임 기록 폴더", x => x.Kind == Engine.RecordFile && x.Path.EndsWith(gname + ".exe_x64", StringComparison.OrdinalIgnoreCase));
                 want("최근 항목 바로가기", x => x.Kind == Engine.RecordFile && x.Path.EndsWith(" setup.iso.lnk", StringComparison.OrdinalIgnoreCase));
                 if (taskOk) want("예약 작업", x => x.Kind == Engine.TaskKind && x.Path.EndsWith("Zq9Task" + tag, StringComparison.OrdinalIgnoreCase));
-                var wrong = res.Item1.Hits.Where(x => x.Allowed && (x.Path.IndexOf("Zq9Live" + tag, StringComparison.OrdinalIgnoreCase) >= 0 || x.Target.IndexOf("Zq9Live" + tag, StringComparison.OrdinalIgnoreCase) >= 0 || x.Ref.IndexOf(liveDir, StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
+                var wrong = res.Item1.Hits.Where(x => x.Allowed && (x.Path.IndexOf("Zq9Live" + tag, StringComparison.OrdinalIgnoreCase) >= 0 || string.Equals(x.Target, liveExe, StringComparison.OrdinalIgnoreCase) || x.Ref.IndexOf(liveDir, StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
                 Check(wrong.Count == 0, "살아 있는 실행 파일 이름·대상 있는 기록은 고르지 않음: " + string.Join(" / ", wrong.Select(x => x.Kind + " " + x.Path + " " + x.Target)));
                 Check(res.Item1.Hits.Where(x => x.Allowed).All(x => x.Ref.Length == 0 || x.Ref.StartsWith("name:") || x.Ref.StartsWith("prefix:") || x.Ref.Split('|').Any(p => Engine.Overlap(p, ghost))), "기록은 모두 지운 프로그램 폴더를 가리키는 것");
 
@@ -155,7 +155,7 @@ namespace CleanUninstaller
                 var result = Engine.Cleanup(pick, Engine.Desktop(CancellationToken.None), new Progress<string>(_ => { }));
                 log.AppendLine("     B3 정리: " + result.Replace("\r\n", " | "));
                 Check(result.StartsWith("정리 성공 " + pick.Count + "개 / 실패 0개"), "기록 정리 결과");
-                Check(!HasVal(RegistryHive.CurrentUser, store, exe) && HasVal(RegistryHive.CurrentUser, store, liveExe) && HasVal(RegistryHive.CurrentUser, store, deadLive), "살아 있는 실행 파일 기록과 이름이 같은 기록은 남음");
+                Check(!HasVal(RegistryHive.CurrentUser, store, exe) && !HasVal(RegistryHive.CurrentUser, store, deadLive) && HasVal(RegistryHive.CurrentUser, store, liveExe), "지운 폴더를 가리키는 기록은 모두 정리, 살아 있는 실행 파일 기록은 남음");
                 Check(File.Exists(Path.Combine(pf, "ZQ9LIVE" + T + ".EXE-11111111.pf")) && File.Exists(Path.Combine(rc, "Zq9Live" + tag + ".lnk")), "살아 있는 이름의 프리페치·대상 있는 최근 항목은 남음");
                 using (var b = Engine.Base(RegistryHive.CurrentUser, RegistryView.Registry64)) using (var k = b.OpenSubKey(typed))
                 {

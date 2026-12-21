@@ -521,7 +521,7 @@ namespace CleanUninstaller
             if (!h.Allowed || h.Verdict == Verdict.Blocked) return Tier.Blocked;
             if (h.Verdict == Verdict.Safe) return Tier.Recommend;
             if (h.Reason == UninstallTrace.Reason) return Tier.Judge; // U4: 근거가 약한(실행 파일만 있는) 임시 폴더는 직접 판단
-            if (Engine.IsRecordKind(h.Kind)) return Tier.Recommend; // 1.1.0: 지운 프로그램을 가리키는 Windows 기록
+            if (Engine.IsRecordKind(h.Kind) || h.Reason == Engine.BrokenReason || h.Reason == Engine.AutorunReason) return Tier.Recommend; // 1.1.0: 지운 프로그램을 가리키는 Windows 기록·끊어진 등록(판정에서 대상 없음 확인됨)
             if (h.Kind == "폴더")
             {
                 // 1.1.0 R7: 게임 저장·직접 만든 파일도 정리 추천(⚠ 표시) — 내용을 못 읽으면 직접 판단

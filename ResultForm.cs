@@ -70,12 +70,12 @@ namespace CleanUninstaller
             if (batch)
             {
                 list.SmallImageList = Tiers.Images();
-                list.Columns.Add("추천", 100); list.Columns.Add("판정", 80); list.Columns.Add("대상 흔적", 150); list.Columns.Add("종류", 90); list.Columns.Add("경로", 380); list.Columns.Add("이유", 300);
+                list.Columns.Add("추천", 118); list.Columns.Add("판정", 80); list.Columns.Add("대상 흔적", 150); list.Columns.Add("종류", 90); list.Columns.Add("경로", 380); list.Columns.Add("이유", 300);
             }
             else if (tiered)
             {
                 list.SmallImageList = Tiers.Images();
-                list.Columns.Add("추천", 100); list.Columns.Add("판정", 80); list.Columns.Add("종류", 100); list.Columns.Add("경로", 400); list.Columns.Add("이유", 300);
+                list.Columns.Add("추천", 118); list.Columns.Add("판정", 80); list.Columns.Add("종류", 100); list.Columns.Add("경로", 400); list.Columns.Add("이유", 300);
             }
             else { list.Columns.Add("판정", 95); list.Columns.Add("종류", 110); list.Columns.Add("경로", 430); list.Columns.Add("이유", 330); }
             foreach (var h in hits)

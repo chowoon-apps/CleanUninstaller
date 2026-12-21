@@ -93,7 +93,7 @@ namespace CleanUninstaller
             fOrphan = MakeList("남은 흔적 — 이미 지운 프로그램이 남긴 폴더(지금 설치된 프로그램과 연결 안 됨)", 300, "추천", 75, "원래 프로그램(추정)", 110, "실제 크기", 75, "마지막 변경", 80, "판정", 70, "이유", 220);
             foreach (int i in new[] { 1, 2, 5, 6 }) fOrphan.Columns[i].TextAlign = HorizontalAlignment.Left;
             fOrphan.CheckBoxes = true; fOrphan.SmallImageList = Tiers.Images();
-            FillColumn(fOrphan, 0, 2); // I8: 경로 열이 남는 너비를 채움(창 크기를 바꿔도), 원래 프로그램 열은 내용에 맞춤
+            FillColumn(fOrphan, 0, 1, 2); // I8: 경로 열이 남는 너비를 채움(창 크기를 바꿔도), 원래 프로그램 열은 내용에 맞춤
             fOrphan.ItemCheck += (s, e) =>
             {
                 var o = OrphanOf(fOrphan.Items[e.Index]);

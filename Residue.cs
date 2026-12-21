@@ -393,6 +393,8 @@ namespace CleanUninstaller
             if (h.Reason == UninstallTrace.Reason) return JudgeTrace(h, c, out why); // U4 제거 중 생성
             if (h.Reason == AutorunReason) return JudgeAutorun(h, c, out why);       // N2 끊어진 자동 실행
             if (h.Reason == BrokenReason) return JudgeBroken(h, c, out why);         // N2b 끊어진 연결 등록
+            if (h.Reason == RecordReason) return JudgeRecord(h, c, out why);         // 1.1.0 R3·R4 기록
+            if (h.Reason == OtherVendorReason) return JudgeOtherVendor(h, c, out why); // 1.1.0 B3 다른 제작사 아래 제품 키
             switch (h.Kind)
             {
                 case "폴더": return JudgeFolder(h.Path, c, out why);
@@ -443,7 +445,7 @@ namespace CleanUninstaller
             }
 
             // 2) 주요 앱 폴더(Program Files, ProgramData, AppData Local/LocalLow/Roaming) 1~2단계
-            if (c.Full.Count + c.Short.Count > 0)
+            if (c.Full.Count + c.Short.Count > 0 && !a.RecordsOnly)
                 foreach (var root in Roots())
                 {
                     if (limit()) break; prog.Report("폴더: " + root);
@@ -486,7 +488,7 @@ namespace CleanUninstaller
                         string target = LinkTarget(lnk);
                         string ln = Norm(Path.GetFileNameWithoutExtension(lnk)), folder = Norm(Path.GetFileName(Path.GetDirectoryName(lnk)));
                         bool byTarget = target.Length > 3 && c.Registered.Any(x => CI.Equals(Canon(target), x) || Under(Canon(target), x));
-                        bool byName = c.Full.Contains(ln) || c.Short.Contains(ln) || c.Full.Contains(folder) || c.Short.Contains(folder);
+                        bool byName = !a.RecordsOnly && (c.Full.Contains(ln) || c.Short.Contains(ln) || c.Full.Contains(folder) || c.Short.Contains(folder));
                         if (byTarget || byName) add("바로가기", lnk, byTarget ? "대상이 등록 경로" : "이름 일치", RegistryHive.CurrentUser, RegistryView.Registry64, target);
                     }
                 }
@@ -494,7 +496,7 @@ namespace CleanUninstaller
             }
 
             // 4) 레지스트리 SOFTWARE\제품, SOFTWARE\제작사\제품 (HKCU·HKLM, 64·32비트)
-            if (c.Full.Count + c.Short.Count > 0)
+            if (c.Full.Count + c.Short.Count > 0 && !a.RecordsOnly)
                 foreach (var h in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
                     foreach (var v in new[] { RegistryView.Registry64, RegistryView.Registry32 })
                     {
@@ -510,6 +512,16 @@ namespace CleanUninstaller
                                     if (limit()) break;
                                     string nn = Norm(n), key = "SOFTWARE\\" + n;
                                     if (c.Full.Contains(nn) || c.Short.Contains(nn)) add("레지스트리", key, "제품명 키", h, v, null);
+                                    if (nn != c.VendorKey && !ReservedKeys.Any(x => CI.Equals(x, n)) && c.Full.Any(x => x.Length >= 6))
+                                        try
+                                        {
+                                            // 1.1.0 B3: 제작사 이름을 모를 때(예: Software\Activision\Call of duty) — 제품 전체 이름이 정확히 같은 키만
+                                            using (var other = sw.OpenSubKey(n))
+                                                if (other != null)
+                                                    foreach (var sub in other.GetSubKeyNames())
+                                                        if (c.Full.Contains(Norm(sub)) && Norm(sub).Length >= 6) add("레지스트리", key + "\\" + sub, OtherVendorReason, h, v, null);
+                                        }
+                                        catch { }
                                     if (c.VendorKey.Length >= 3 && nn == c.VendorKey)
                                         using (var vendor = sw.OpenSubKey(n))
                                             if (vendor != null)
@@ -587,6 +599,20 @@ namespace CleanUninstaller
                         }
                         catch { }
                     }
+                }
+                catch { r.Errors++; }
+            }
+
+            // 1.1.0 R3·R4: 지운 프로그램을 가리키는 Windows 기록·끊어진 등록(프로그램 폴더가 없어졌을 때만)
+            if (c.Registered.Count > 0)
+            {
+                prog.Report("Windows 사용 기록 검사");
+                try
+                {
+                    var recs = RecordHits(a, c.Registered, a.RecordsOnly ? new List<string>() : c.Full);
+                    foreach (var x in recs) if (seen.Add(x.Kind + "|" + x.Hive + "|" + x.View + "|" + x.Path + "|" + x.Target)) r.Hits.Add(x);
+                    var tasks = Canon(Path.Combine(Sys, "Tasks"));
+                    r.Hits.RemoveAll(x => x.Kind == "예약 작업(조회)" && recs.Any(y => y.Kind == TaskKind && CI.Equals(y.Path, tasks + x.Path)));
                 }
                 catch { r.Errors++; }
             }
@@ -821,6 +847,7 @@ namespace CleanUninstaller
                             using (var b = Base(hive, view)) using (var k = b.OpenSubKey(h.Path)) if (k != null) throw new Exception("레지스트리 항목 남음");
                         }
                     }
+                    else if (IsRecordKind(h.Kind)) CleanRecord(h, e, dir, entries); // 1.1.0
                     else throw new Exception("지원하지 않는 정리");
                     if (h.Kind == "연결 등록" && Regex.IsMatch(h.Path, @"\\(CLSID|shell)\\", RegexOptions.IgnoreCase)) NeedExplorer("오른쪽 클릭 메뉴·COM 등록 정리: 탐색기를 다시 시작하면 완전히 빠짐");
                     done++; details.Add("성공: " + h.Kind + " " + h.Path); Log(details.Last());
@@ -842,6 +869,7 @@ namespace CleanUninstaller
                 }
                 catch (Exception ex) { details.Add("알림: 빈 폴더 정리 못함 " + p + " / " + ex.Message); }
             }
+            ResetLive(); // 1.1.0: 기록 목록 다시 읽게
             return "정리 성공 " + done + "개 / 실패 " + fail + "개\r\n백업: " + dir + "\r\n" + string.Join("\r\n", details);
         }
 
@@ -859,7 +887,7 @@ namespace CleanUninstaller
                 foreach (var n in r.Notes) merged.Notes.Add(n);
                 foreach (var h in r.Hits)
                 {
-                    string key = h.Kind + "|" + h.Hive + "|" + h.View + "|" + h.Path; Hit old;
+                    string key = h.Kind + "|" + h.Hive + "|" + h.View + "|" + h.Path + (h.Kind == "자동 실행 값" || IsRecordKind(h.Kind) ? "|" + h.Target : ""); Hit old;
                     if (!index.TryGetValue(key, out old)) { index[key] = h; merged.Hits.Add(h); continue; }
                     if (h.Verdict > old.Verdict)
                     {
@@ -1025,7 +1053,7 @@ namespace CleanUninstaller
                 {
                     prog.Report("복원: " + e.Path);
                     if (e.State == "restored") { skipped++; continue; }
-                    if (!Regex.IsMatch(e.BackupName ?? "", @"^[a-f0-9]{32}(\.reg|\.val)?$") || (e.State != "moved" && e.State != "prepared" && e.State != "reboot-pending")) throw new Exception("백업 정보 오류");
+                    if (!Regex.IsMatch(e.BackupName ?? "", @"^[a-f0-9]{32}(\.reg|\.val|\.xml)?$") || (e.State != "moved" && e.State != "prepared" && e.State != "reboot-pending")) throw new Exception("백업 정보 오류");
                     var src = StoredAt(e, dir);
                     if (e.State == "reboot-pending")
                     {
@@ -1109,12 +1137,14 @@ namespace CleanUninstaller
                         if (!header || Reg("import " + Q(src) + " /reg:" + (v == RegistryView.Registry32 ? "32" : "64")) != 0) throw new Exception("복원 실패");
                         if (e.Kind == "서비스") { reboot = true; NeedReboot("서비스 복원: 재부팅 뒤 다시 등록됨 — " + e.Path.Substring(e.Path.LastIndexOf('\\') + 1)); }
                     }
+                    else if (IsRecordKind(e.Kind)) RestoreRecord(e, src); // 1.1.0
                     else throw new Exception("종류 오류");
                     e.State = "restored"; Manifest(dir, entries);
                     ok++; details.Add("성공: " + e.Kind + " " + e.Path); Log("복원 성공: " + e.Path);
                 }
                 catch (Exception ex) { fail++; details.Add("실패: " + e.Kind + " " + e.Path + " / " + ex.Message); Log("복원 실패: " + e.Path + " " + ex.Message); }
             }
+            ResetLive();
             return "복원 성공 " + ok + "개 / 실패 " + fail + "개" + (skipped > 0 ? " / 이미 복원됨 " + skipped + "개" : "") +
                 (reboot ? "\r\n서비스는 재부팅 후 다시 등록됩니다." : "") + (details.Count > 0 ? "\r\n" + string.Join("\r\n", details) : "");
         }

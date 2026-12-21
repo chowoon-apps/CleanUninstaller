@@ -37,6 +37,7 @@ namespace CleanUninstaller
 
         static string PathText(Hit h)
         {
+            if (Engine.IsRecordKind(h.Kind)) return Engine.RecordText(h); // 1.1.0
             if (h.Kind == "자동 실행 값") return Engine.Native(h.Hive, h.Path) + (h.View == Microsoft.Win32.RegistryView.Registry32 ? " (32비트)" : "") + " [" + h.Target + "]";
             if (h.Kind == "연결 등록") return Engine.Native(h.Hive, h.Path) + (h.View == Microsoft.Win32.RegistryView.Registry32 ? " (32비트)" : "");
             return h.Kind == "레지스트리" || h.Kind == "등록 정보" || h.Kind == "서비스" ? Engine.Native(h.Kind == "서비스" ? Microsoft.Win32.RegistryHive.LocalMachine : h.Hive, h.Path) + (h.View == Microsoft.Win32.RegistryView.Registry32 && h.Kind == "레지스트리" ? " (32비트)" : "") : h.Path;
@@ -79,23 +80,23 @@ namespace CleanUninstaller
             else { list.Columns.Add("판정", 95); list.Columns.Add("종류", 110); list.Columns.Add("경로", 430); list.Columns.Add("이유", 330); }
             foreach (var h in hits)
             {
-                string why = h.Why.Length > 0 ? h.Why : h.Reason;
-                var tip = "발견 근거: " + h.Reason + "\r\n판정: " + h.Why + (h.Target.Length > 0 ? "\r\n바로가기 대상: " + h.Target : "");
+                string why = (h.Loss > 0 ? "⚠ 지우면: " + h.LossText + " · " : "") + (h.Why.Length > 0 ? h.Why : h.Reason); // 1.1.0 R7
+                var tip = (h.Loss > 0 ? "⚠ 지우면: " + h.LossText + "\r\n" : "") + "발견 근거: " + h.Reason + (h.Src.Length > 0 ? " (" + h.Src + ")" : "") + "\r\n판정: " + h.Why + (h.Target.Length > 0 ? "\r\n바로가기 대상: " + h.Target : "");
                 ListViewItem it;
                 if (batch)
                 {
                     var t = TierOf(h);
-                    it = new ListViewItem(new[] { Tiers.Label(t), Label(h.Verdict), h.Owner == null ? "" : h.Owner.Name, h.Kind, PathText(h), why }) { Tag = h, ToolTipText = "추천: " + Tiers.Label(t) + "\r\n" + tip, ImageIndex = (int)t };
+                    it = new ListViewItem(new[] { Tiers.Label(t) + (h.Loss == 2 ? " ⚠" : ""), Label(h.Verdict), h.Owner == null ? "" : h.Owner.Name, h.Kind, PathText(h), why }) { Tag = h, ToolTipText = "추천: " + Tiers.Label(t) + "\r\n" + tip, ImageIndex = (int)t };
                 }
                 else if (tiered)
                 {
                     var t = TierOf(h);
-                    it = new ListViewItem(new[] { Tiers.Label(t), Label(h.Verdict), h.Kind, PathText(h), why }) { Tag = h, ToolTipText = "추천: " + Tiers.Label(t) + "\r\n" + tip, ImageIndex = (int)t };
+                    it = new ListViewItem(new[] { Tiers.Label(t) + (h.Loss == 2 ? " ⚠" : ""), Label(h.Verdict), h.Kind, PathText(h), why }) { Tag = h, ToolTipText = "추천: " + Tiers.Label(t) + "\r\n" + tip, ImageIndex = (int)t };
                 }
                 else it = new ListViewItem(new[] { Label(h.Verdict), h.Kind, PathText(h), why }) { Tag = h, ToolTipText = tip };
                 if (h.Verdict == Verdict.Blocked) it.ForeColor = Color.Gray;
                 else if (h.Verdict == Verdict.Confirm) it.ForeColor = dark ? Color.Orange : Color.DarkOrange;
-                it.Checked = (!batch || preSafe) && h.Verdict == Verdict.Safe && h.Allowed; // 단일 검사: 안전 항목 미리 체크(기존 동작). 묶음: 처음엔 체크 없음
+                it.Checked = h.Allowed && (tiered ? TierOf(h) == Tier.Recommend : h.Verdict == Verdict.Safe); // 1.1.0: 정리 추천(초록)은 모두 미리 체크 — 목표 "처음처럼 완전히 깨끗하게"
                 list.Items.Add(it);
             }
             list.ItemCheck += (s, e) =>
@@ -160,13 +161,13 @@ namespace CleanUninstaller
                 int keepChosen = list.CheckedItems.Cast<ListViewItem>().Count(x => TierOf((Hit)x.Tag) == Tier.Keep);
                 head.Text = title + (partial ? " — 검사를 취소해서 일부만 검사함" : "") + "\r\n" +
                     "발견 후보 " + hits.Count + "개 (정리 추천 " + rec + " · 유지 권장 " + keep + " · 정리 불가 " + blocked + ") / 조회 오류 " + report.Errors + "개" + (report.Truncated ? " / 일부 미검사" : "") + (skipped.Count > 0 ? " / 검사 제외 " + skipped.Count + "개([상세 검사 결과])" : "") + "\r\n" +
-                    (preSafe ? "안전 항목은 미리 선택되어 있습니다. 초록(정리 추천)은" : "처음엔 아무것도 선택되어 있지 않습니다. 초록(정리 추천)은") + " [추천 항목 모두 선택]으로 고를 수 있고, 빨강(유지 권장)은 고를 때 한 번 더 묻습니다.\r\n" +
+                    "초록(정리 추천)은 미리 선택되어 있습니다. ⚠는 지우면 잃는 것이 있는 항목(이유 열 참고), 노랑(직접 판단)은 직접 고르세요." + (keep > 0 ? " 빨강(유지 권장)은 고를 때 한 번 더 묻습니다." : "") + "\r\n" +
                     "선택 " + chosen + "개" + (keepChosen > 0 ? " (유지 권장 " + keepChosen + "개 포함)" : "") + " — 정리하면 모두 백업 후 옮기며 [도구 → 백업 관리]으로 되돌릴 수 있습니다.";
             }
             else
                 head.Text = app.Name + "\r\n" + (after ? "제거 완료 / " : "") + "발견 후보 " + hits.Count + "개 (안전 " + safe + " · 확인 필요 " + confirm + " · 정리 불가 " + blocked + ") / 조회 오류 " + report.Errors + "개" + (report.Truncated ? " / 일부 미검사" : "") + "\r\n" +
                     (hits.Count == 0 ? "검사 범위 내 잔여물 발견 없음. 완전 제거 보장은 아닙니다." :
-                     "안전 항목은 미리 선택되어 있습니다. 주황색(확인 필요)은 이유를 보고 직접 선택하세요. 회색은 이유 열을 확인하세요." + (tiered ? " 초록 동그라미(정리 추천)는 [추천 항목 모두 선택]으로 한 번에 고를 수 있습니다." : "") + " 선택 " + chosen + "개");
+                     (tiered ? "초록(정리 추천)은 미리 선택되어 있습니다. ⚠는 지우면 잃는 것이 있는 항목(이유 열 참고), 노랑(직접 판단)은 이유를 보고 직접 고르세요. 회색은 정리 불가입니다." : "안전 항목은 미리 선택되어 있습니다. 주황색(확인 필요)은 이유를 보고 직접 선택하세요. 회색은 이유 열을 확인하세요.") + " 선택 " + chosen + "개");
             del.Enabled = chosen > 0;
         }
     }

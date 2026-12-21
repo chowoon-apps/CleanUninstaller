@@ -49,7 +49,7 @@ namespace CleanUninstaller
     /// </summary>
     static partial class Orphans
     {
-        public sealed class Item { public FolderStat Stat; public string Vendor = ""; public Verdict Verdict; public string Why; public Tier Tier = Tier.Judge; public string Alias = ""; }
+        public sealed class Item { public FolderStat Stat; public string Vendor = ""; public Verdict Verdict; public string Why; public Tier Tier = Tier.Judge; public string Alias = ""; public bool Ghost, RecordsOnly; /* 1.1.0: 폴더 없이 기록만 남은 지운 프로그램 */ }
         /// <summary>주인이 확인되어 목록에서 뺀 폴더(보고서용).</summary>
         public sealed class Excluded { public string Path, Why; }
 
@@ -496,11 +496,12 @@ namespace CleanUninstaller
             note = "";
             if (v == Verdict.Blocked) return Tier.Blocked;
             if (keep) return Tier.Keep;
-            if (saves) return Tier.Keep; // 이유 문구는 R6 경고("게임 저장 파일…")가 이미 붙어 있음
+            // 1.1.0 R7: 지운 프로그램이 남긴 것은 잃는 것이 있어도 정리 추천 + ⚠ 표시(목표: 처음처럼 완전히 깨끗하게)
+            if (saves) { note = "⚠ 지우면: 게임 저장(진행 기록)이 사라짐"; return Tier.Recommend; }
             int user; var c = Contents(path, out user);
             if (c == Content.Empty) { note = "빈 폴더(파일 없음)"; return Tier.Recommend; }
             if (c == Content.Unknown) { note = "파일이 많거나 읽을 수 없어 내용 확인 못 함"; return Tier.Judge; }
-            if (user > 0) { note = "사용자 파일 " + user + "개(문서·사진·압축·영상 등)가 있음 — 열어서 확인"; return Tier.Judge; }
+            if (user > 0) { note = "⚠ 지우면: 직접 만든 파일 " + user + "개(문서·사진·압축·영상 등)가 사라짐"; return Tier.Recommend; }
             bool known = lastChange != DateTime.MinValue;
             const string again = " — 지운 프로그램의 남은 설정·로그, 필요하면 프로그램을 다시 설치할 때 새로 만들어짐";
             if (c == Content.CacheOnly && known && lastChange < DateTime.Now.AddDays(-OldDays)) { note = "6개월 넘게 바뀌지 않았고 캐시·로그·임시 파일만 있음"; return Tier.Recommend; }
@@ -520,13 +521,12 @@ namespace CleanUninstaller
             if (!h.Allowed || h.Verdict == Verdict.Blocked) return Tier.Blocked;
             if (h.Verdict == Verdict.Safe) return Tier.Recommend;
             if (h.Reason == UninstallTrace.Reason) return Tier.Judge; // U4: 근거가 약한(실행 파일만 있는) 임시 폴더는 직접 판단
+            if (Engine.IsRecordKind(h.Kind)) return Tier.Recommend; // 1.1.0: 지운 프로그램을 가리키는 Windows 기록
             if (h.Kind == "폴더")
             {
-                bool saves = SaveName.IsMatch(Path.GetFileName(h.Path) ?? "");
-                if (!saves) try { saves = Directory.EnumerateDirectories(h.Path).Any(d => SaveName.IsMatch(Path.GetFileName(d))); } catch { }
-                if (saves) return Tier.Keep;
+                // 1.1.0 R7: 게임 저장·직접 만든 파일도 정리 추천(⚠ 표시) — 내용을 못 읽으면 직접 판단
                 int user; var c = Contents(h.Path, out user);
-                if (c == Content.Unknown || user > 0) return Tier.Judge;
+                if (c == Content.Unknown && !IsSaveFolder(h.Path)) return Tier.Judge;
                 return Tier.Recommend;
             }
             if (h.Kind == "바로가기" && h.Target.Length > 3 && Engine.State(Engine.Canon(h.Target)) == "없음") return Tier.Recommend;
@@ -537,7 +537,7 @@ namespace CleanUninstaller
         internal static Dictionary<Hit, Tier> TiersFor(Report r)
         {
             var map = new Dictionary<Hit, Tier>();
-            foreach (var h in r.Hits) map[h] = ForHit(h);
+            foreach (var h in r.Hits) { map[h] = ForHit(h); Engine.MarkLoss(h); }
             RaiseRegistry(map, r.Hits, DateTime.Now); // I10
             return map;
         }

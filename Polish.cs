@@ -122,9 +122,12 @@ namespace CleanUninstaller
                     if (k == null) return false;
                     var changed = KeyChanged(k);
                     if (changed == DateTime.MaxValue) return false;
-                    if (changed > now.AddDays(-UnusedDays)) { note = "최근 " + UnusedDays + "일 안에 바뀐 키 — 직접 판단"; return false; }
                     var live = LivePath(k);
                     if (live != null) { note = "지금 있는 파일·폴더를 가리킴(" + live + ") — 다른 프로그램·게임이 쓸 수 있음"; return false; }
+                    // 1.1.0: 프로그램 폴더가 이미 없으면(제거됨) 날짜와 관계없이 정리 추천
+                    var loc = h.Owner == null ? "" : h.Owner.Location ?? "";
+                    if (loc.Length > 3 && Engine.State(loc) == "없음") { note = "프로그램 폴더(" + loc + ")가 없어졌고, 지금 있는 파일·폴더도 가리키지 않음"; return true; }
+                    if (changed > now.AddDays(-UnusedDays)) { note = "최근 " + UnusedDays + "일 안에 바뀐 키 — 직접 판단"; return false; }
                     note = UnusedDays + "일 넘게 바뀌지 않고, 가리키는 파일·폴더도 없음 — 지운 프로그램의 남은 설정";
                     return true;
                 }

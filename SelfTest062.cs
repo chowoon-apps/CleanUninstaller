@@ -253,7 +253,7 @@ namespace CleanUninstaller
                 string n4 = BV + "4 Questa", l4 = mk(Path.Combine(Local, "Programs", n4)); put(Path.Combine(l4, "app.exe"), "x");
                 string s4 = mk(Path.Combine(Local, n4)); put(Path.Combine(s4, "Saved", "SaveGames", "slot1.sav"), "s");
                 register(BV + "4Questa", n4, BV + "4", Engine.Canon(l4));
-                expected.Add(Tuple.Create("폴더", Engine.Canon(s4), (Tier?)Tier.Keep));
+                expected.Add(Tuple.Create("폴더", Engine.Canon(s4), (Tier?)Tier.Recommend)); // 1.1.0: 게임 저장도 정리 추천 + ⚠
 
                 // 5) Electron 방식: Roaming\제품명(제작사 없음)
                 string n5 = BV + "5 Studiox", l5 = mk(Path.Combine(Local, "Programs", n5)); put(Path.Combine(l5, "app.exe"), "x");
@@ -308,15 +308,15 @@ namespace CleanUninstaller
                 Check(wrongTier.Count == 0, "추천 단계 다름: " + string.Join(" / ", wrongTier.Select(m => m.Item2 + " 기대 " + m.Item3 + " 실제 " + tiers[find(m.Item1, m.Item2)])));
 
                 // 정리: 유지 권장을 뺀 정리 가능 항목 → 재검사하면 정리 가능한 것은 유지 권장만 남아야 함
-                var pick = rep.Hits.Where(h => h.Allowed && ours(h) && tiers[h] != Tier.Keep).ToList();
+                var pick = rep.Hits.Where(h => h.Allowed && ours(h)).ToList(); // 1.1.0: 처음처럼 — 정리 가능한 것 모두
                 var result = Engine.Cleanup(pick, Engine.Desktop(CancellationToken.None), new Progress<string>(_ => { }));
                 log.AppendLine("     " + result.Replace("\r\n", "\r\n     "));
                 Check(result.StartsWith("정리 성공 " + pick.Count + "개 / 실패 0개"), "B1 정리 결과");
                 var again = MainForm.ScanMany(done, CancellationToken.None, new Progress<string>(_ => { }));
                 var left = again.Hits.Where(h => h.Allowed && ours(h)).ToList();
-                Check(left.All(h => string.Equals(h.Path, Engine.Canon(s4), StringComparison.OrdinalIgnoreCase)), "정리 후 남은 정리 가능 항목(유지 권장 빼고): " + string.Join(" / ", left.Select(h => h.Path)));
+                Check(left.Count == 0, "정리 후 남은 정리 가능 항목: " + string.Join(" / ", left.Select(h => h.Path)));
                 Check(Directory.Exists(draw) && File.Exists(mine) && File.Exists(guide), "지우면 안 되는 것(같은 제작사 설치 프로그램·문서·대상 있는 바로가기)이 남아 있음");
-                ok(summary + ", 정리 후 남은 것은 유지 권장(게임 저장)뿐");
+                ok(summary + ", 정리 후 남은 정리 가능 항목 0개(게임 저장 포함 — 처음처럼)");
             }
             finally
             {

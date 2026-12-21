@@ -159,7 +159,7 @@ namespace CleanUninstaller
                         picked = d.Chosen;
                     }
                     int keep = picked.Count(h => tiers.ContainsKey(h) && tiers[h] == Tier.Keep), confirm = picked.Count(h => h.Verdict == Verdict.Confirm), svc = picked.Count(h => h.Kind == "서비스");
-                    if (!Ask("선택한 " + picked.Count + "개 항목을 백업 후 정리할까요?" + (confirm > 0 ? "\r\n확인 필요 항목 " + confirm + "개가 포함되어 있습니다." : "") + (keep > 0 ? "\r\n주의: 유지 권장 항목 " + keep + "개(게임 저장 등)가 포함되어 있습니다." : "") + (svc > 0 ? "\r\n서비스 " + svc + "개를 중지한 뒤 삭제합니다." : "") + "\r\n모든 항목은 백업 후 정리되며 [도구 → 백업 관리]으로 되돌릴 수 있습니다." + Engine.NoBackupNote(picked))) break;
+                    if (!Ask("선택한 " + picked.Count + "개 항목을 백업 후 정리할까요?" + (confirm > 0 ? "\r\n확인 필요 항목 " + confirm + "개가 포함되어 있습니다." : "") + (keep > 0 ? "\r\n주의: 유지 권장 항목 " + keep + "개(게임 저장 등)가 포함되어 있습니다." : "") + (svc > 0 ? "\r\n서비스 " + svc + "개를 중지한 뒤 삭제합니다." : "") + "\r\n모든 항목은 백업 후 정리되며 [도구 → 백업 관리]으로 되돌릴 수 있습니다." + Engine.NoBackupNote(picked) + Engine.LossNote(picked))) break;
                     var result = await Run("백업 및 정리", false, (t, p) => Engine.Cleanup(picked, Engine.Desktop(t), p));
                     result += await OfferEmpty(await Run("빈 제작사 폴더 확인", false, (t, p) => Engine.EmptyParents(picked, Engine.Desktop(t))));
                     rep = await Run("정리 후 재검사", true, (t, p) => ScanMany(done, t, p));

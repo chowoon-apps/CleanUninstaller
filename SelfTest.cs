@@ -58,7 +58,8 @@ namespace CleanUninstaller
                 V080RuleTests(ok);
                 V090RuleTests(ok);
                 V101RuleTests(ok);
-                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); OrphanTests(ok, log, apps); V060FixtureTests(ok, log, apps); V060BatchTests(ok, log); V062FixtureTests(ok, log, apps); ok("(시작) U4 제거 중 흔적 시험"); V062TraceTests(ok, log); ok("(시작) B1 정확도 시험"); BenchTests(ok, log); ok("(시작) PC 정리 시험"); V070CleanTests(ok, log); ok("(시작) 캐시 정리 시험"); V071CacheTests(ok, log); ok("(시작) 0.8.0 시험"); V080Tests(ok, log, apps); ok("(시작) 강제 제거 시험"); V090ForceTests(ok, log); ok("(시작) 1.0.1 시험"); V101RegistryTests(ok, log); V101TempDriveTests(ok, log); }
+                V110RuleTests(ok);
+                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); OrphanTests(ok, log, apps); V060FixtureTests(ok, log, apps); V060BatchTests(ok, log); V062FixtureTests(ok, log, apps); ok("(시작) U4 제거 중 흔적 시험"); V062TraceTests(ok, log); ok("(시작) B1 정확도 시험"); BenchTests(ok, log); ok("(시작) PC 정리 시험"); V070CleanTests(ok, log); ok("(시작) 캐시 정리 시험"); V071CacheTests(ok, log); ok("(시작) 0.8.0 시험"); V080Tests(ok, log, apps); ok("(시작) 강제 제거 시험"); V090ForceTests(ok, log); ok("(시작) 1.0.1 시험"); V101RegistryTests(ok, log); V101TempDriveTests(ok, log); ok("(시작) 1.1.0 시험"); V110LossTests(ok); V110GhostTests(ok, log, apps); }
                 else log.AppendLine("INFO 정리·복원 시험 생략 (CU_SELFTEST_FIXTURES=1 일 때만 실행)");
 
                 using (var f = new MainForm()) { var h = f.Handle; Check(f.Text == AppInfo.Title, "창 제목"); }
@@ -685,25 +686,25 @@ namespace CleanUninstaller
                 Check(Orphans.TierOf(Verdict.Confirm, young, "younglogs", mid, false, false, out note) == Tier.Judge, "6개월 안 된 로그 → 직접 판단");
                 Check(Orphans.TierOf(Verdict.Confirm, drm, "fasooagent", old, false, false, out note) == Tier.Recommend, "0.6.1 T2: 보안 모듈 이름만으로 유지 권장하지 않음(오래됨 → 정리 추천)");
                 string docs = mk("DocsTool"); File.WriteAllText(Path.Combine(docs, "report.pdf"), "p"); File.WriteAllText(Path.Combine(docs, "a.ini"), "x");
-                Check(Orphans.TierOf(Verdict.Confirm, docs, "docstool", old, false, false, out note, true) == Tier.Judge && note.Contains("사용자 파일 1개"), "0.6.1 T3: 사용자 파일(PDF)이 있으면 직접 판단: " + note);
+                Check(Orphans.TierOf(Verdict.Confirm, docs, "docstool", old, false, false, out note, true) == Tier.Recommend && note.Contains("⚠ 지우면: 직접 만든 파일 1개"), "1.1.0 R7: 사용자 파일(PDF)이 있어도 정리 추천 + ⚠ 표시: " + note);
                 string pics = mk("PicsTool"); File.WriteAllBytes(Path.Combine(pics, "icon.png"), new byte[1000]);
                 Check(Orphans.TierOf(Verdict.Confirm, pics, "picstool", old, false, false, out note) == Tier.Recommend, "작은 그림(아이콘)은 사용자 파일로 보지 않음");
                 File.WriteAllBytes(Path.Combine(pics, "photo.jpg"), new byte[Orphans.PhotoMin + 1]);
-                Check(Orphans.TierOf(Verdict.Confirm, pics, "picstool", old, false, false, out note) == Tier.Judge, "500KB 넘는 사진은 사용자 파일");
+                Check(Orphans.TierOf(Verdict.Confirm, pics, "picstool", old, false, false, out note) == Tier.Recommend && note.Contains("직접 만든 파일"), "500KB 넘는 사진은 사용자 파일(⚠ 표시)");
                 // T7 결과창 한 줄 추천 단계
                 Directory.CreateDirectory(Path.Combine(drm, "Saved"));
-                Check(Orphans.ForHit(new Hit { Kind = "폴더", Path = drm, Verdict = Verdict.Confirm, Allowed = true }) == Tier.Keep, "결과창: 게임 저장 폴더 → 유지 권장");
+                { var gh = new Hit { Kind = "폴더", Path = drm, Verdict = Verdict.Confirm, Allowed = true }; Engine.MarkLoss(gh); Check(Orphans.ForHit(gh) == Tier.Recommend && gh.Loss == 2 && gh.LossText.Contains("게임 저장"), "1.1.0 결과창: 게임 저장 폴더 → 정리 추천 + ⚠ 진행 기록: " + gh.LossText); }
                 Check(Orphans.ForHit(new Hit { Kind = "폴더", Path = empty, Verdict = Verdict.Confirm, Allowed = true }) == Tier.Recommend, "결과창: 제거한 프로그램의 폴더 → 정리 추천");
-                Check(Orphans.ForHit(new Hit { Kind = "폴더", Path = docs, Verdict = Verdict.Confirm, Allowed = true }) == Tier.Judge, "결과창: 사용자 파일 있는 폴더 → 직접 판단");
+                { var dh = new Hit { Kind = "폴더", Path = docs, Verdict = Verdict.Confirm, Allowed = true }; Engine.MarkLoss(dh); Check(Orphans.ForHit(dh) == Tier.Recommend && dh.Loss == 2, "1.1.0 결과창: 사용자 파일 있는 폴더 → 정리 추천 + ⚠: " + dh.LossText); }
                 Check(Orphans.ForHit(new Hit { Kind = "레지스트리", Path = @"SOFTWARE\X", Verdict = Verdict.Safe, Allowed = true }) == Tier.Recommend, "결과창: 안전 → 정리 추천");
                 Check(Orphans.ForHit(new Hit { Kind = "레지스트리", Path = @"SOFTWARE\X", Verdict = Verdict.Confirm, Allowed = true }) == Tier.Judge, "결과창: 확인 필요 레지스트리 → 직접 판단");
                 Check(Orphans.ForHit(new Hit { Kind = "폴더", Path = empty, Verdict = Verdict.Blocked, Allowed = false }) == Tier.Blocked, "결과창: 정리 불가");
-                Check(Orphans.TierOf(Verdict.Confirm, logs, "oldlogs", old, true, false, out note) == Tier.Keep, "게임 저장 → 유지 권장");
+                Check(Orphans.TierOf(Verdict.Confirm, logs, "oldlogs", old, true, false, out note) == Tier.Recommend && note.Contains("게임 저장"), "1.1.0 게임 저장 → 정리 추천 + ⚠: " + note);
                 Check(Orphans.TierOf(Verdict.Blocked, empty, "emptytool", old, false, false, out note) == Tier.Blocked, "정리 불가 → 정리 불가");
                 Check(Orphans.TierOf(Verdict.Confirm, Path.Combine(tmp, "NoSuchDir"), "nosuchdir", old, false, false, out note) == Tier.Judge, "읽을 수 없는 폴더 → 직접 판단(추천 아님)");
             }
             finally { try { Directory.Delete(tmp, true); } catch { } }
-            ok("N14·0.6.1 추천 단계: 빈 폴더·오래된 로그·90일+·실행 파일 없어짐 → 정리 추천, 최근 변경·사용자 파일 → 직접 판단, 게임 저장 → 유지 권장(보안 이름 규칙 없음), 결과창 한 줄 판정");
+            ok("N14·0.6.1 추천 단계: 빈 폴더·오래된 로그·90일+·실행 파일 없어짐 → 정리 추천, 최근 변경 → 직접 판단, 게임 저장·사용자 파일 → 정리 추천 + ⚠(1.1.0), 결과창 한 줄 판정");
             // T4 포터블 이름 연결
             Check(!Orphans.KeyMatch("origin", "divinityoriginalsin2"), "T4: 이름 중간에만 있으면 연결 안 함(Origin ↔ Divinity Original Sin 2)");
             Check(Orphans.KeyMatch("qtscrcpy", "scrcpy") && Orphans.KeyMatch("mumuvmm", "mumuvmmheadless") && Orphans.KeyMatch("smartcontroldata", "smartcontrol") && Orphans.KeyMatch("audiorelay", "audiorelay"), "T4: 같거나 앞·뒤가 같으면 연결");
@@ -963,7 +964,9 @@ namespace CleanUninstaller
                 item(@"C:\Users\Woon\AppData\Local\AudioRelay", 199, 225, Verdict.Confirm, Tier.Recommend, "확인 필요: 지금 설치된 프로그램과 연결되지 않는 폴더(이름 기준 판정) — 정리 추천: 90일 넘게 바뀌지 않음 — 지운 프로그램의 남은 설정·로그", ""),
                 item(@"C:\ProgramData\Piriform", 3400, 270, Verdict.Confirm, Tier.Recommend, "확인 필요: 지금 설치된 프로그램과 연결되지 않는 폴더 — 정리 추천: 6개월 넘게 바뀌지 않았고 캐시·로그·임시 파일만 있음", "CCleaner"),
                 item(@"C:\Users\Woon\AppData\Local\EBWebView", 131000, 40, Verdict.Confirm, Tier.Judge, "확인 필요: 지금 설치된 프로그램과 연결되지 않는 폴더 — 직접 판단: 최근 90일 안에 바뀜", ""),
-                item(@"C:\Users\Woon\AppData\Local\VisionsofMana", 7100, 380, Verdict.Confirm, Tier.Keep, "확인 필요 — 주의: 게임 저장 파일(Saved·Saves 등)이 있을 수 있음", ""),
+                item(@"C:\Users\Woon\AppData\Local\VisionsofMana", 7100, 380, Verdict.Confirm, Tier.Recommend, "확인 필요 — ⚠ 지우면: 게임 저장(진행 기록)이 사라짐", ""),
+                new Orphans.Item { Stat = new FolderStat { Path = @"C:\Games\Factorio" }, Verdict = Verdict.Confirm, Tier = Tier.Recommend, Ghost = true, Alias = "Factorio", Why = "폴더는 이미 없음 — 지운 프로그램을 가리키는 Windows 기록·등록만 남음 · 기록 6개(호환성 기록·프리페치·주소창 입력 기록·그래픽 드라이버 게임 기록(AMD)) · 지워도 Windows 동작에 영향 없음" },
+                new Orphans.Item { Stat = new FolderStat { Path = @"C:\Program Files\Everything" }, Verdict = Verdict.Confirm, Tier = Tier.Recommend, Ghost = true, Alias = "Everything", Why = "폴더는 이미 없음 — 지운 프로그램을 가리키는 Windows 기록·등록만 남음 · 기록 3개(호환성 기록·파일 연결 기록) · 지워도 Windows 동작에 영향 없음" },
                 item(@"C:\Users\Woon\AppData\Local\0install.net", 778000, 0, Verdict.Blocked, Tier.Blocked, "실행 중인 프로세스: DeepL.exe", "") };
             var rep = new Report();
             var owner = new App { Name = "Total War WARHAMMER III" };
@@ -971,7 +974,10 @@ namespace CleanUninstaller
             rep.Hits.Add(new Hit { Kind = "폴더", Path = @"C:\Users\Woon\AppData\Roaming\The Creative Assembly\Warhammer3", Verdict = Verdict.Confirm, Allowed = true, Why = "확인 필요: 제작사\\제품 폴더 — 사용자 데이터 폴더(설정·저장 파일이 있을 수 있음)", Reason = "이름 일치", Owner = owner });
             rep.Hits.Add(new Hit { Kind = "레지스트리", Path = @"SOFTWARE\SEGA\Total War WARHAMMER III", Hive = Microsoft.Win32.RegistryHive.CurrentUser, Verdict = Verdict.Safe, Allowed = true, Why = "안전: 제작사\\제품 키, 설치 등록 없음", Reason = "이름 일치", Owner = owner });
             rep.Hits.Add(new Hit { Kind = "바로가기", Path = @"C:\Users\Woon\Desktop\Total War WARHAMMER III.lnk", Verdict = Verdict.Blocked, Allowed = false, Why = "대상 파일이 있음 — 다른 프로그램일 수 있음", Reason = "이름 일치", Owner = owner });
-            var tiers = new Dictionary<Hit, Tier> { { rep.Hits[0], Tier.Recommend }, { rep.Hits[1], Tier.Keep }, { rep.Hits[2], Tier.Recommend }, { rep.Hits[3], Tier.Blocked } };
+            rep.Hits[1].Loss = 2; rep.Hits[1].LossText = "게임 저장(진행 기록)이 사라짐"; rep.Hits[2].Loss = 1; rep.Hits[2].LossText = "프로그램 설정 — 다시 깔면 새로 설정";
+            rep.Hits.Add(new Hit { Kind = Engine.RecordValue, Path = @"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Compatibility Assistant\Store", Target = @"C:\Games\Total War WARHAMMER III\Warhammer3.exe", Hive = Microsoft.Win32.RegistryHive.CurrentUser, Verdict = Verdict.Safe, Allowed = true, Why = "안전: 호환성 기록 — 가리키는 파일·폴더가 이제 없음(C:\\Games\\Total War WARHAMMER III\\Warhammer3.exe). 지워도 Windows 동작에 영향 없음", Reason = Engine.RecordReason, Src = "호환성 기록", Owner = owner });
+            rep.Hits.Add(new Hit { Kind = Engine.RecordFile, Path = @"C:\Users\Woon\AppData\Roaming\Microsoft\Windows\Recent\Total war warhammer iii.iso.lnk", Verdict = Verdict.Safe, Allowed = true, Why = "안전: 최근 항목 — 가리키는 파일·폴더가 이제 없음. 지워도 Windows 동작에 영향 없음", Reason = Engine.RecordReason, Src = "최근 항목", Owner = owner });
+            var tiers = new Dictionary<Hit, Tier> { { rep.Hits[0], Tier.Recommend }, { rep.Hits[1], Tier.Recommend }, { rep.Hits[2], Tier.Recommend }, { rep.Hits[3], Tier.Blocked }, { rep.Hits[4], Tier.Recommend }, { rep.Hits[5], Tier.Recommend } };
             int n = 0;
             var clipped = new List<string>();
             Action<System.Windows.Forms.Form, string> clipCheck = (f, name) => { System.Windows.Forms.Application.DoEvents(); foreach (var b in Ui.Clipped(f)) clipped.Add(name + ": " + b); };

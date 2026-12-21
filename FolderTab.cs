@@ -19,6 +19,7 @@ namespace CleanUninstaller
         FolderReport folderRep;
         ListView fTop, fSub, fLarge, fCache, fErrors, fOrphan;
         List<Orphans.Item> orphans = new List<Orphans.Item>();
+        readonly HashSet<Orphans.Item> cleanedGhosts = new HashSet<Orphans.Item>();
         List<Orphans.Excluded> orphanExcluded = new List<Orphans.Excluded>();
         Label fSummary, fOrphanInfo; Button fStart, fSave; FlowLayoutPanel fOrphanBar;
         bool orphanBulk;
@@ -218,7 +219,7 @@ namespace CleanUninstaller
                 k++;
                 string path = o.Stat.Path, name = Path.GetFileName(path), parent = Path.GetDirectoryName(path);
                 bool parentIsRoot = FolderAnalysis.DefaultRoots().Any(r => string.Equals(Engine.Canon(parent), r, StringComparison.OrdinalIgnoreCase));
-                var app = new App { Name = name, Publisher = parentIsRoot ? "" : Path.GetFileName(parent), Location = Engine.Canon(path), Manual = true };
+                var app = new App { Name = name, Publisher = parentIsRoot || o.Ghost ? "" : Path.GetFileName(parent), Location = Engine.Canon(path), Manual = true, RecordsOnly = o.RecordsOnly };
                 try { reports.Add(Engine.Scan(app, all, t, new Prefixed(p, k + "/" + targets.Count + " " + name + ": "), false)); }
                 catch (OperationCanceledException) { partial = true; break; }
             }
@@ -240,7 +241,9 @@ namespace CleanUninstaller
                     else if (targets.Any(x => x.Tier == Tier.Keep && Engine.Overlap(h.Path, Engine.Canon(x.Stat.Path)))) t = Tier.Keep;
                 }
                 else if (h.Kind == "바로가기" && h.Target.Length > 3 && Engine.State(Engine.Canon(h.Target)) == "없음") t = Tier.Recommend;
+                else if (Engine.IsRecordKind(h.Kind)) t = Tier.Recommend; // 1.1.0
                 map[h] = t;
+                Engine.MarkLoss(h);
             }
             Orphans.RaiseRegistry(map, merged.Hits, DateTime.Now); // I10
             return map;
@@ -256,8 +259,8 @@ namespace CleanUninstaller
             {
                 string path = o.Stat.Path;
                 if (o.Verdict == Verdict.Blocked) skipped.Add(path + " — 정리 불가: " + o.Why);
-                else if (Engine.Norm(Path.GetFileName(path)).Length < 5) skipped.Add(path + " — 폴더 이름이 너무 짧아(5글자 미만) 이름 기준 흔적 검사를 할 수 없음");
-                else if (!Directory.Exists(path)) skipped.Add(path + " — 이미 없음(다시 분석해 주세요)");
+                else if (!o.Ghost && Engine.Norm(Path.GetFileName(path)).Length < 5) skipped.Add(path + " — 폴더 이름이 너무 짧아(5글자 미만) 이름 기준 흔적 검사를 할 수 없음");
+                else if (!o.Ghost && !Directory.Exists(path)) skipped.Add(path + " — 이미 없음(다시 분석해 주세요)");
                 else targets.Add(o);
             }
             if (targets.Count > MaxBatch) { skipped.AddRange(targets.Skip(MaxBatch).Select(x => x.Stat.Path + " — 한 번에 최대 " + MaxBatch + "개까지 검사")); targets = targets.Take(MaxBatch).ToList(); }
@@ -276,10 +279,11 @@ namespace CleanUninstaller
                         chosen = d.Chosen;
                     }
                     int keep = chosen.Count(h => tiers.ContainsKey(h) && tiers[h] == Tier.Keep), svc = chosen.Count(h => h.Kind == "서비스");
-                    if (!Ask("선택한 " + chosen.Count + "개 항목을 백업 후 정리할까요?" + (keep > 0 ? "\r\n주의: 유지 권장 항목 " + keep + "개(게임 저장·보안 모듈 등)가 포함되어 있습니다." : "") + (svc > 0 ? "\r\n서비스 " + svc + "개를 중지한 뒤 삭제합니다." : "") + "\r\n사용자 설정 또는 데이터가 포함될 수 있습니다.\r\n모든 항목은 백업 후 정리되며 [도구 → 백업 관리]으로 되돌릴 수 있습니다.")) break;
+                    if (!Ask("선택한 " + chosen.Count + "개 항목을 백업 후 정리할까요?" + Engine.LossNote(chosen) + (keep > 0 ? "\r\n주의: 유지 권장 항목 " + keep + "개(게임 저장·보안 모듈 등)가 포함되어 있습니다." : "") + (svc > 0 ? "\r\n서비스 " + svc + "개를 중지한 뒤 삭제합니다." : "") + "\r\n사용자 설정 또는 데이터가 포함될 수 있습니다.\r\n모든 항목은 백업 후 정리되며 [도구 → 백업 관리]으로 되돌릴 수 있습니다.")) break;
                     var result = await Run("백업 및 정리", false, (t, p) => Engine.Cleanup(chosen, Engine.Desktop(t), p));
                     cleaned = true;
                     result += await OfferEmpty(await Run("빈 제작사 폴더 확인", false, (t, p) => Engine.EmptyParents(chosen, Engine.Desktop(t))));
+                    foreach (var g in targets.Where(x => x.Ghost)) cleanedGhosts.Add(g);
                     RemoveGoneOrphans();
                     res = await Run("정리 후 재검사", true, (t, p) => BatchScan(targets, t, p));
                     int left = res.Item1.Hits.Count(x => x.Allowed);
@@ -307,7 +311,7 @@ namespace CleanUninstaller
         {
             fOrphan.BeginUpdate();
             foreach (ListViewItem it in fOrphan.Items.Cast<ListViewItem>().ToList())
-                if (!Directory.Exists(it.Text)) { var o = OrphanOf(it); if (o != null) orphans.Remove(o); fOrphan.Items.Remove(it); }
+                { var o = OrphanOf(it); if (o != null ? (o.Ghost ? cleanedGhosts.Contains(o) : !Directory.Exists(o.Stat.Path)) : !Directory.Exists(it.Text)) { if (o != null) orphans.Remove(o); fOrphan.Items.Remove(it); } }
             fOrphan.EndUpdate();
             UpdateOrphanInfo();
             if (folderRep != null) fSummary.Text = FolderSummary();
@@ -343,7 +347,7 @@ namespace CleanUninstaller
             fOrphan.BeginUpdate(); fOrphan.Items.Clear();
             foreach (var o in orphans)
             {
-                var it = new ListViewItem(new[] { o.Stat.Path, Tiers.Label(o.Tier), o.Alias, FolderAnalysis.Size(o.Stat.Bytes), o.Stat.LastChange == DateTime.MinValue ? "" : o.Stat.LastChange.ToString("yyyy-MM-dd"), o.Verdict == Verdict.Blocked ? "정리 불가" : "확인 필요", o.Why })
+                var it = new ListViewItem(new[] { o.Stat.Path + (o.Ghost ? " (폴더 없음)" : ""), Tiers.Label(o.Tier) + (o.Why.Contains("⚠") ? " ⚠" : ""), o.Alias, o.Ghost ? "기록만" : FolderAnalysis.Size(o.Stat.Bytes), o.Stat.LastChange == DateTime.MinValue ? "" : o.Stat.LastChange.ToString("yyyy-MM-dd"), o.Verdict == Verdict.Blocked ? "정리 불가" : "확인 필요", o.Why })
                 { Tag = new object[] { o.Stat.Path, ((int)o.Tier).ToString() + (long.MaxValue - o.Stat.Bytes).ToString("D19"), o.Alias, o.Stat.Bytes, o.Stat.LastChange, (o.Verdict == Verdict.Blocked ? "1" : "0") + (long.MaxValue - o.Stat.Bytes).ToString("D19"), o.Why, o },
                   ToolTipText = "추천: " + Tiers.Label(o.Tier) + (o.Alias.Length > 0 ? "\r\n원래 프로그램(추정): " + o.Alias : "") + "\r\n" + o.Why, ImageIndex = (int)o.Tier };
                 it.ForeColor = o.Verdict == Verdict.Blocked ? Color.Gray : (dark ? Color.Orange : Color.DarkOrange);
@@ -387,6 +391,10 @@ namespace CleanUninstaller
                     List<Orphans.Excluded> excl = new List<Orphans.Excluded>();
                     try { orphans = rep.Cancelled ? new List<Orphans.Item>() : Orphans.Find(rep, owners, t, out excl); }
                     catch (OperationCanceledException) { orphans = new List<Orphans.Item>(); }
+                    if (!rep.Cancelled)
+                        try { p.Report("지운 프로그램 기록 확인 중"); var known = orphans.Select(x => x.Stat.Path).ToList(); orphans.AddRange(Orphans.Ghosts(owners, t).Where(g => !known.Any(k => Engine.Overlap(k, g.Stat.Path)))); }
+                        catch (OperationCanceledException) { }
+                        catch (Exception ex) { Engine.Log("기록으로 찾은 지운 프로그램: " + ex.Message); }
                     orphanExcluded = excl ?? new List<Orphans.Excluded>();
                     return rep;
                 });

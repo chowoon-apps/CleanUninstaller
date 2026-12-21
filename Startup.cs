@@ -83,7 +83,7 @@ namespace CleanUninstaller
 
         static bool InWindows(string p) { return Under(p, Canon(Environment.GetFolderPath(Environment.SpecialFolder.Windows))); }
 
-        static readonly Regex BrokenShape = new Regex(@"^SOFTWARE\\Classes\\(CLSID\\\{[0-9A-F\-]{36}\}|\*\\shell\\[^\\]+|Directory\\shell\\[^\\]+|Directory\\Background\\shell\\[^\\]+|[A-Za-z0-9_][^\\{}]*)$", RegexOptions.IgnoreCase);
+        static readonly Regex BrokenShape = new Regex(@"^SOFTWARE\\Classes\\(CLSID\\\{[0-9A-F\-]{36}\}|\*\\shell\\[^\\]+|Directory\\shell\\[^\\]+|Directory\\Background\\shell\\[^\\]+|Folder\\shell\\[^\\]+|Drive\\shell\\[^\\]+|AllFilesystemObjects\\shell\\[^\\]+|DesktopBackground\\shell\\[^\\]+|[A-Za-z0-9_][^\\{}]*)$", RegexOptions.IgnoreCase);
         static readonly HashSet<string> ClassesReserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "CLSID", "AppID", "Interface", "TypeLib", "Installer", "WOW6432Node", "Directory", "Folder", "*", "Drive", "AllFilesystemObjects", "DesktopBackground", "Unknown", "exefile", "dllfile", "lnkfile", "batfile", "cmdfile", "comfile", "Applications", "SystemFileAssociations", "Local Settings", "MIME", "Component Categories", "PackagedCom", "Extensions" };
 
         /// <summary>정리할 수 있는 연결 등록 경로 모양인지(CLSID 하나, 오른쪽 클릭 메뉴 하나, 파일 형식(ProgID) 하나).</summary>
@@ -125,7 +125,7 @@ namespace CleanUninstaller
                             if (k != null) foreach (var n in k.GetValueNames()) if (n.Length > 0 && broken(RefPath(S(k, n)))) r.Add(new Hit { Kind = "자동 실행 값", Path = rk, Target = n, Reason = AutorunReason, Hive = hv.Item1, View = hv.Item2 });
                     }
                     catch { }
-                foreach (var area in new[] { @"CLSID", @"*\shell", @"Directory\shell", @"Directory\Background\shell", "" })
+                foreach (var area in new[] { @"CLSID", @"*\shell", @"Directory\shell", @"Directory\Background\shell", @"Folder\shell", @"Drive\shell", @"AllFilesystemObjects\shell", @"DesktopBackground\shell", "" }) // 1.1.0 B3: Folder\shell 등(예: "Everything 검색...")
                 {
                     if (hv.Item2 == RegistryView.Registry32 && area != "CLSID") continue; // 32비트 보기에서 따로 있는 것은 CLSID뿐(나머지는 같은 키라 중복)
                     if (limit()) return r;

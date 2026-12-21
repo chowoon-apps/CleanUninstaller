@@ -854,6 +854,34 @@ namespace CleanUninstaller
                 }
                 catch (Exception ex) { fail++; details.Add("실패: " + h.Kind + " " + h.Path + " / " + ex.Message); Log(details.Last()); }
             }
+            // 1.1.0: 폴더를 정리하고 나서야 "가리키는 것이 없어진" Windows 기록(바로가기 만들 때 생기는 UFH, 실행 기록 등)을 같은 백업에 함께 정리
+            int follow = 0;
+            try
+            {
+                var cleanedDirs = entries.Where(x => x.Kind == "폴더" && x.State == "moved").Select(x => x.Path).ToList();
+                if (cleanedDirs.Count > 0)
+                {
+                    ResetLive();
+                    var taken = new HashSet<string>(hits.Select(x => x.Kind + "|" + x.Hive + "|" + x.Path + "|" + x.Target), CI);
+                    foreach (var grp in hits.Where(x => x.Kind == "폴더" && x.Owner != null && cleanedDirs.Any(d => CI.Equals(d, x.Path))).GroupBy(x => x.Owner))
+                    {
+                        var dirs = grp.Select(x => x.Path).Distinct(CI).ToList();
+                        Ctx c; if (!ctxs.TryGetValue(grp.Key, out c)) ctxs[grp.Key] = c = Ctx.Build(grp.Key, apps);
+                        var fc = new Ctx { A = c.A, Present = c.Present, Others = c.Others, Registered = c.Registered.Concat(dirs).Distinct(CI).ToList(), Full = c.Full, Short = c.Short, VendorKey = c.VendorKey, Exact = c.Exact, Running = RunningImages(), Dependents = c.Dependents, Twin = c.Twin };
+                        foreach (var h in RecordHits(grp.Key, dirs, grp.Key.RecordsOnly ? new List<string>() : c.Full))
+                        {
+                            if (!taken.Add(h.Kind + "|" + h.Hive + "|" + h.Path + "|" + h.Target)) continue;
+                            string why; if (JudgeRecord(h, fc, out why) == Verdict.Blocked) continue;
+                            var e = new Backup { Kind = h.Kind, Path = h.Path, BackupName = Guid.NewGuid().ToString("N"), Hive = h.Hive.ToString(), View = h.View.ToString(), State = "prepared", Follow = true };
+                            try { CleanRecord(h, e, dir, entries); follow++; Log("함께 정리: " + h.Kind + " " + h.Path + " " + h.Target); }
+                            catch (Exception ex) { entries.Remove(e); Manifest(dir, entries); details.Add("알림: 함께 정리 못한 기록 " + h.Path + " / " + ex.Message); }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) { Log("함께 정리 오류: " + ex.Message); }
+            if (follow > 0) details.Add("함께 정리: 정리한 폴더를 가리키던 Windows 기록 " + follow + "개(같은 백업에 들어 있어 함께 복원됨)");
+
             // 바로가기를 옮긴 뒤 비게 된 시작 메뉴 하위 폴더 정리(복원 시 다시 만듦)
             var programs = new[] { Environment.SpecialFolder.CommonPrograms, Environment.SpecialFolder.Programs }.Select(x => Canon(Environment.GetFolderPath(x))).ToList();
             foreach (var p in shortcutParents)
@@ -1044,7 +1072,7 @@ namespace CleanUninstaller
             if (!Under(file, Canon(BackupRoot)) || !NoLink(file) || Path.GetFileName(file) != "manifest.json") throw new Exception("0.2.0 이후 백업(BackupsV2)만 복원 가능");
             var entries = new JavaScriptSerializer().Deserialize<List<Backup>>(File.ReadAllText(file));
             string dir = Path.GetDirectoryName(file);
-            int ok = 0, fail = 0, skipped = 0; bool reboot = false; var details = new List<string>();
+            int ok = 0, fail = 0, skipped = 0, followed = 0; bool reboot = false; var details = new List<string>();
             // 정리의 반대 순서: 빈 폴더 → 폴더 → 파일/바로가기 → 레지스트리 → 서비스
             Func<Backup, int> order = e => e.Kind == "빈 폴더" ? 0 : e.Kind == "폴더" ? 1 : e.Kind == "파일" || e.Kind == "바로가기" ? 2 : e.Kind == "서비스" ? 4 : 3;
             foreach (var e in entries.OrderBy(order))
@@ -1140,13 +1168,14 @@ namespace CleanUninstaller
                     else if (IsRecordKind(e.Kind)) RestoreRecord(e, src); // 1.1.0
                     else throw new Exception("종류 오류");
                     e.State = "restored"; Manifest(dir, entries);
+                    if (e.Follow) { followed++; Log("복원 성공(함께 정리한 기록): " + e.Path); continue; }
                     ok++; details.Add("성공: " + e.Kind + " " + e.Path); Log("복원 성공: " + e.Path);
                 }
                 catch (Exception ex) { fail++; details.Add("실패: " + e.Kind + " " + e.Path + " / " + ex.Message); Log("복원 실패: " + e.Path + " " + ex.Message); }
             }
             ResetLive();
             return "복원 성공 " + ok + "개 / 실패 " + fail + "개" + (skipped > 0 ? " / 이미 복원됨 " + skipped + "개" : "") +
-                (reboot ? "\r\n서비스는 재부팅 후 다시 등록됩니다." : "") + (details.Count > 0 ? "\r\n" + string.Join("\r\n", details) : "");
+                (followed > 0 ? "\r\n함께 정리했던 Windows 기록 " + followed + "개도 복원" : "") + (reboot ? "\r\n서비스는 재부팅 후 다시 등록됩니다." : "") + (details.Count > 0 ? "\r\n" + string.Join("\r\n", details) : "");
         }
     }
 }

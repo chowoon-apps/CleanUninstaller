@@ -19,7 +19,7 @@ class App {
  public string Name="",Publisher="",Version="",Date="",Location="",Icon="",Command="",Quiet="",Key="",Package="",Category="일반"; public long Size; public RegistryHive Hive; public RegistryView View; public bool Hidden,Protected,Msi,Store,Orphan,Manual; public string Parent=""; public DateTime LastRun=DateTime.MinValue; public string LastRunSource=""; public bool ForceMode; /* P2-F 강제 제거 중(실행 중에만, 저장 안 함) */ public bool RecordsOnly; /* 1.1.0: 옮겨진 프로그램 — 예전 위치 기록만 */ public string Id {get{return Store?Package:Hive+"|"+View+"|"+Key;}}
 }
 class Hit { public string Kind,Path,Reason,Why=""; public bool Allowed; public Verdict Verdict=Verdict.Blocked; public RegistryHive Hive; public RegistryView View; public App Owner; public string Target=""; public string Ref="",Src=""; /* 1.1.0 기록: 가리키는 경로·기록 종류 */ public int Loss; public string LossText=""; /* R7: 1 다시 하면 됨, 2 잃는 것 있음 */ }
-class Backup {public string Kind {get;set;} public string Path {get;set;} public string BackupName {get;set;} public string Hive {get;set;} public string View {get;set;} public string State {get;set;} public string Store {get;set;} public string Value {get;set;} }
+class Backup {public string Kind {get;set;} public string Path {get;set;} public string BackupName {get;set;} public string Hive {get;set;} public string View {get;set;} public string State {get;set;} public string Store {get;set;} public string Value {get;set;} public bool Follow {get;set;} /* 1.1.0: 폴더를 정리하면서 함께 정리한 Windows 기록 */ }
 class Report {public List<Hit> Hits=new List<Hit>(); public List<string> Notes=new List<string>(); public int Errors; public bool Truncated;}
 static partial class Engine {
  public const string Uninstall=@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";

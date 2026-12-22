@@ -442,7 +442,7 @@ namespace CleanUninstaller
         // ───── 정리·복원 (Residue.Cleanup·Restore에서 부름) ─────
 
         /// <summary>레지스트리 값 하나를 종류 그대로 글자로(복원용).</summary>
-        static string SaveValue(RegistryKey k, string name)
+        internal static string SaveValue(RegistryKey k, string name)
         {
             var kind = k.GetValueKind(name); var v = k.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
             string data;
@@ -455,7 +455,7 @@ namespace CleanUninstaller
             return kind + "\n" + Convert.ToBase64String(Encoding.UTF8.GetBytes(name)) + "\n" + data;
         }
 
-        static void LoadValue(RegistryKey k, string text, string fallbackName)
+        internal static void LoadValue(RegistryKey k, string text, string fallbackName)
         {
             var lines = text.Split('\n');
             RegistryValueKind kind; if (lines.Length != 3 || !Enum.TryParse(lines[0], out kind)) throw new Exception("백업 형식 오류");
@@ -557,12 +557,12 @@ namespace CleanUninstaller
             else throw new Exception("지원하지 않는 기록");
         }
 
-        static int Run(string exe, string args)
+        static int Run(string exe, string args, int timeout = 30000)
         {
             using (var p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
             {
                 p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd();
-                if (!p.WaitForExit(30000)) { try { p.Kill(); } catch { } return -1; }
+                if (!p.WaitForExit(timeout)) { try { p.Kill(); } catch { } return -1; }
                 return p.ExitCode;
             }
         }

@@ -59,7 +59,8 @@ namespace CleanUninstaller
                 V090RuleTests(ok);
                 V101RuleTests(ok);
                 V110RuleTests(ok);
-                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); OrphanTests(ok, log, apps); V060FixtureTests(ok, log, apps); V060BatchTests(ok, log); V062FixtureTests(ok, log, apps); ok("(시작) U4 제거 중 흔적 시험"); V062TraceTests(ok, log); ok("(시작) B1 정확도 시험"); BenchTests(ok, log); ok("(시작) PC 정리 시험"); V070CleanTests(ok, log); ok("(시작) 캐시 정리 시험"); V071CacheTests(ok, log); ok("(시작) 0.8.0 시험"); V080Tests(ok, log, apps); ok("(시작) 강제 제거 시험"); V090ForceTests(ok, log); ok("(시작) 1.0.1 시험"); V101RegistryTests(ok, log); V101TempDriveTests(ok, log); ok("(시작) 1.1.0 시험"); V110LossTests(ok); V110GhostTests(ok, log, apps); }
+                V120RuleTests(ok);
+                if (Environment.GetEnvironmentVariable("CU_SELFTEST_FIXTURES") == "1") { ResidueFixtureTests(ok, log); FalsePositiveSurvey(ok, log, apps); OrphanTests(ok, log, apps); V060FixtureTests(ok, log, apps); V060BatchTests(ok, log); V062FixtureTests(ok, log, apps); ok("(시작) U4 제거 중 흔적 시험"); V062TraceTests(ok, log); ok("(시작) B1 정확도 시험"); BenchTests(ok, log); ok("(시작) PC 정리 시험"); V070CleanTests(ok, log); ok("(시작) 캐시 정리 시험"); V071CacheTests(ok, log); ok("(시작) 0.8.0 시험"); V080Tests(ok, log, apps); ok("(시작) 강제 제거 시험"); V090ForceTests(ok, log); ok("(시작) 1.0.1 시험"); V101RegistryTests(ok, log); V101TempDriveTests(ok, log); ok("(시작) 1.1.0 시험"); V110LossTests(ok); V110GhostTests(ok, log, apps); ok("(시작) 1.2.0 설치 기록 시험"); V120RecordTests(ok, log); V120SteamTests(ok); }
                 else log.AppendLine("INFO 정리·복원 시험 생략 (CU_SELFTEST_FIXTURES=1 일 때만 실행)");
 
                 using (var f = new MainForm()) { var h = f.Handle; Check(f.Text == AppInfo.Title, "창 제목"); }
@@ -80,6 +81,12 @@ namespace CleanUninstaller
                 try { File.WriteAllText(report, log.ToString(), Encoding.UTF8); } catch { }
                 return 1;
             }
+        }
+
+        static InstallRecord SampleRecord(string name, int apps)
+        {
+            var r = new InstallRecord { Name = name, Date = new DateTime(2026, 12, 22, 10, 30, 0) }; if (apps > 0) r.Apps.Add(new InstallApp { Hive = "LocalMachine", View = "Registry64", Key = Engine.Uninstall + "\\Zq9None", Name = name });
+            foreach (var k in new[] { "폴더", "폴더", "바로가기", Engine.InstallKey, Engine.InstallKey, Engine.InstallKey, Engine.InstallValue, Engine.InstallRevert }) r.Items.Add(new InstallItem { Kind = k, Path = "x", Sure = true }); return r;
         }
 
         static void Check(bool cond, string what) { if (!cond) throw new Exception("검사 실패: " + what); }
@@ -1014,6 +1021,9 @@ namespace CleanUninstaller
                 using (var f = new AdviceForm(card2, false)) { shot(f, "8-advice-keep"); f.Close(); }
                 using (var f = new HelpForm(false)) { shot(f, "10-help"); f.Close(); }
                 using (var f = MainForm.RebootDialog(new List<string> { "사용 중이던 파일을 재부팅 때 백업으로 옮기도록 예약: Total War WARHAMMER III.lnk", "서비스 삭제 예약: ZqUpdateSvc", "오른쪽 클릭 메뉴·COM 등록 정리: 탐색기를 다시 시작하면 적용" }, true, false, new System.Drawing.Font("Segoe UI", 9f), false)) { shot(f, "11-reboot"); f.Close(); }
+                using (var f = MainForm.ModeForm(new List<App> { new App { Name = "VLC media player", Msi = true }, new App { Name = "Notepad++", Msi = true }, new App { Name = "이름 모를 프로그램" } }, true, new System.Drawing.Font("Segoe UI", 9f), false)) { shot(f, "12-mode"); f.Close(); }
+                using (var f = MainForm.WaitForm("npp.Installer.x64.exe", new System.Drawing.Font("Segoe UI", 9f), false)) { shot(f, "13-record-wait"); f.Close(); }
+                using (var f = new InstallsForm(new List<InstallRecord> { SampleRecord("VLC media player", 1), SampleRecord("Notepad++ (64-bit x64)", 0) }, false)) { shot(f, "14-installs"); f.Close(); }
                 var batchRep = Engine.MergeReports(new[] { rep });
                 using (var f = new ResultForm("프로그램 2개 정밀 제거 완료 — 남은 흔적 (제외 1개)", batchRep, false, tiers, new List<string> { "Old Tool — 제거 종료 코드 1602(취소 또는 실패): 흔적 검사 안 함" })) { shot(f, "9-result-uninstall-many"); f.Close(); }
             }

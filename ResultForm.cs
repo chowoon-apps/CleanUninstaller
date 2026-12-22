@@ -38,6 +38,7 @@ namespace CleanUninstaller
         static string PathText(Hit h)
         {
             if (Engine.IsRecordKind(h.Kind)) return Engine.RecordText(h); // 1.1.0
+            if (Engine.IsInstallKind(h.Kind)) return Engine.InstallText(h); // 1.2.0
             if (h.Kind == "자동 실행 값") return Engine.Native(h.Hive, h.Path) + (h.View == Microsoft.Win32.RegistryView.Registry32 ? " (32비트)" : "") + " [" + h.Target + "]";
             if (h.Kind == "연결 등록") return Engine.Native(h.Hive, h.Path) + (h.View == Microsoft.Win32.RegistryView.Registry32 ? " (32비트)" : "");
             return h.Kind == "레지스트리" || h.Kind == "등록 정보" || h.Kind == "서비스" ? Engine.Native(h.Kind == "서비스" ? Microsoft.Win32.RegistryHive.LocalMachine : h.Hive, h.Path) + (h.View == Microsoft.Win32.RegistryView.Registry32 && h.Kind == "레지스트리" ? " (32비트)" : "") : h.Path;

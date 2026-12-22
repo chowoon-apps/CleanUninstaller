@@ -192,7 +192,7 @@ namespace CleanUninstaller
             {
                 var c = new Ctx { A = a, Present = Present(a) };
                 c.Others = apps.Where(b => b.Id != a.Id && !(b.Key == a.Key && b.Hive == a.Hive && b.View == a.View && b.Key.Length > 0)).ToList();
-                c.Registered = new[] { a.Location, Dir(Exe(a.Icon)), Dir(Exe(a.Command)) }.Where(RegisteredOk).Distinct(CI).ToList();
+                c.Registered = new[] { a.Location, Dir(Exe(a.Icon)), Dir(Exe(a.Command)) }.Concat(InstallsFor(a).SelectMany(r => r.Dirs)).Where(RegisteredOk).Distinct(CI).ToList(); // 1.2.0: 설치 기록의 폴더도 근거
                 List<string> f, s; ProductKeys(a, out f, out s); c.Full = f; c.Short = s;
                 c.VendorKey = Vendor(a.Publisher);
                 c.Exact = new[] { Norm(a.Name), Norm(BareName(a.Name)) }.Where(x => x.Length >= 2 && !Generic.Contains(x)).Distinct().ToList();
@@ -393,6 +393,8 @@ namespace CleanUninstaller
             if (h.Reason == UninstallTrace.Reason) return JudgeTrace(h, c, out why); // U4 제거 중 생성
             if (h.Reason == AutorunReason) return JudgeAutorun(h, c, out why);       // N2 끊어진 자동 실행
             if (h.Reason == BrokenReason) return JudgeBroken(h, c, out why);         // N2b 끊어진 연결 등록
+            if (h.Reason == InstallReason) return JudgeInstall(h, c, out why);       // 1.2.0 R2 설치 기록
+            if (h.Reason == Steam.Reason) return Steam.Judge(h, c, out why);         // 1.2.0 R6 Steam
             if (h.Reason == RecordReason) return JudgeRecord(h, c, out why);         // 1.1.0 R3·R4 기록
             if (h.Reason == OtherVendorReason) return JudgeOtherVendor(h, c, out why); // 1.1.0 B3 다른 제작사 아래 제품 키
             switch (h.Kind)
@@ -621,6 +623,9 @@ namespace CleanUninstaller
                 add("등록 정보", a.Key, a.ForceMode ? "강제 제거 등록 정보" : "삭제 의심 등록 정보", a.Hive, a.View, null);
 
             if (extra != null) foreach (var h in extra) add(h.Kind, h.Path, h.Reason, h.Hive, h.View, h.Target);
+            // 1.2.0: 설치 기록·Steam 라이브러리
+            try { MergeInstallHits(a, r); } catch (Exception ex) { r.Errors++; Log("설치 기록 비교: " + ex.Message); }
+            try { foreach (var h in Steam.Hits(a)) { r.Hits.RemoveAll(x => x.Kind == h.Kind && CI.Equals(x.Path, h.Path)); r.Hits.Add(h); } } catch { r.Errors++; }
             // 판정
             prog.Report("판정");
             foreach (var h in r.Hits) { string why; h.Verdict = Judge(h, c, out why); h.Why = why; h.Allowed = h.Verdict != Verdict.Blocked; }
@@ -629,6 +634,9 @@ namespace CleanUninstaller
             foreach (var h in r.Hits)
                 if ((h.Kind == "폴더" || h.Kind == "파일") && folders.Any(f => Under(h.Path, f)))
                 { h.Verdict = Verdict.Blocked; h.Allowed = false; h.Why = "상위 폴더 정리에 포함됨"; }
+            var topKeys = r.Hits.Where(x => x.Kind == InstallKey && x.Allowed).ToList(); // 1.2.0: 설치 기록의 상위 키 안에 든 다른 후보
+            foreach (var h in r.Hits.Where(x => x.Kind == "레지스트리" || x.Kind == "연결 등록" || x.Kind == RecordKey || IsInstallKind(x.Kind)))
+                if (topKeys.Any(k => k != h && k.Hive == h.Hive && k.View == h.View && Under(h.Path, k.Path))) { h.Verdict = Verdict.Blocked; h.Allowed = false; h.Why = "상위 키 정리에 포함됨"; }
 
             r.Notes.Add("범위: 등록 경로, 주요 앱 폴더 1~2단계(LocalLow 포함), 시작 메뉴·바탕 화면 바로가기, SOFTWARE 제품/제작사 키, 서비스, 일부 시스템 참조·예약 작업(조회). 전체 디스크 검사 아님.");
             if (r.Truncated) r.Notes.Add("검사 한도 도달: 일부 범위 미검사");
@@ -847,9 +855,10 @@ namespace CleanUninstaller
                             using (var b = Base(hive, view)) using (var k = b.OpenSubKey(h.Path)) if (k != null) throw new Exception("레지스트리 항목 남음");
                         }
                     }
+                    else if (IsInstallKind(h.Kind)) CleanInstall(h, e, dir, entries); // 1.2.0
                     else if (IsRecordKind(h.Kind)) CleanRecord(h, e, dir, entries); // 1.1.0
                     else throw new Exception("지원하지 않는 정리");
-                    if (h.Kind == "연결 등록" && Regex.IsMatch(h.Path, @"\\(CLSID|shell)\\", RegexOptions.IgnoreCase)) NeedExplorer("오른쪽 클릭 메뉴·COM 등록 정리: 탐색기를 다시 시작하면 완전히 빠짐");
+                    if ((h.Kind == "연결 등록" || h.Kind == InstallKey) && Regex.IsMatch(h.Path, @"\\(CLSID|shell)\\", RegexOptions.IgnoreCase)) NeedExplorer("오른쪽 클릭 메뉴·COM 등록 정리: 탐색기를 다시 시작하면 완전히 빠짐");
                     done++; details.Add("성공: " + h.Kind + " " + h.Path); Log(details.Last());
                 }
                 catch (Exception ex) { fail++; details.Add("실패: " + h.Kind + " " + h.Path + " / " + ex.Message); Log(details.Last()); }
@@ -915,7 +924,7 @@ namespace CleanUninstaller
                 foreach (var n in r.Notes) merged.Notes.Add(n);
                 foreach (var h in r.Hits)
                 {
-                    string key = h.Kind + "|" + h.Hive + "|" + h.View + "|" + h.Path + (h.Kind == "자동 실행 값" || IsRecordKind(h.Kind) ? "|" + h.Target : ""); Hit old;
+                    string key = h.Kind + "|" + h.Hive + "|" + h.View + "|" + h.Path + (h.Kind == "자동 실행 값" || IsRecordKind(h.Kind) || IsInstallKind(h.Kind) ? "|" + h.Target : ""); Hit old;
                     if (!index.TryGetValue(key, out old)) { index[key] = h; merged.Hits.Add(h); continue; }
                     if (h.Verdict > old.Verdict)
                     {
@@ -1099,6 +1108,7 @@ namespace CleanUninstaller
                         if (!NoLink(src) || !Directory.Exists(src)) throw new Exception("백업 없음/연결 경로");
                         var dest = Canon(e.Path);
                         bool allowed = Roots().Any(x => Under(dest, x)) ? !ProtectedPath(dest) : OutsideFolderAllowed(dest);
+                        if (!allowed) allowed = InstallPlaceOk(dest); // 1.2.0 설치 기록으로 정리한 폴더
                         if (!allowed || !Directory.Exists(Path.GetDirectoryName(dest)) || !NoLink(Path.GetDirectoryName(dest)) || State(dest) != "없음") throw new Exception("복원 경로 충돌/보호");
                         Directory.Move(src, dest);
                     }
@@ -1106,7 +1116,7 @@ namespace CleanUninstaller
                     {
                         if (!NoLink(src) || !File.Exists(src)) throw new Exception("백업 없음/연결 경로");
                         var dest = Canon(e.Path);
-                        if (!FileDestAllowed(dest) || State(dest) != "없음") throw new Exception("복원 경로 충돌/보호");
+                        if (!(FileDestAllowed(dest) || InstallPlaceOk(dest)) || State(dest) != "없음") throw new Exception("복원 경로 충돌/보호");
                         var parent = Path.GetDirectoryName(dest);
                         Directory.CreateDirectory(parent);
                         if (!NoLink(parent)) throw new Exception("복원 경로 연결 경로");
@@ -1165,6 +1175,7 @@ namespace CleanUninstaller
                         if (!header || Reg("import " + Q(src) + " /reg:" + (v == RegistryView.Registry32 ? "32" : "64")) != 0) throw new Exception("복원 실패");
                         if (e.Kind == "서비스") { reboot = true; NeedReboot("서비스 복원: 재부팅 뒤 다시 등록됨 — " + e.Path.Substring(e.Path.LastIndexOf('\\') + 1)); }
                     }
+                    else if (IsInstallKind(e.Kind)) RestoreInstall(e, src); // 1.2.0
                     else if (IsRecordKind(e.Kind)) RestoreRecord(e, src); // 1.1.0
                     else throw new Exception("종류 오류");
                     e.State = "restored"; Manifest(dir, entries);

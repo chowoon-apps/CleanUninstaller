@@ -15,32 +15,46 @@ namespace CleanUninstaller
     partial class MainForm
     {
         /// <summary>제거 방식 창. 정밀=true, 일반=false, 취소=null.</summary>
-        bool? AskMode(List<App> chosen)
+        bool? AskMode(List<App> chosen, bool quietDefault, out bool quiet)
         {
-            using (var d = new Form { Text = "제거 방식", Size = new Size(520, 270), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, Font = Font })
+            quiet = false;
+            using (var d = ModeForm(chosen, quietDefault, Font, dark))
             {
-                var label = new Label { Dock = DockStyle.Top, Height = 40, Text = chosen.Count == 1 ? chosen[0].Name : chosen.Count + "개 프로그램: " + string.Join(", ", chosen.Take(3).Select(x => x.Name)) + (chosen.Count > 3 ? " …" : ""), Padding = new Padding(10, 10, 10, 0), AutoEllipsis = true };
-                var help = new Label
-                {
-                    Dock = DockStyle.Fill, Padding = new Padding(10, 4, 10, 0),
-                    Text = "[정밀 제거] (권장) 프로그램의 제거 프로그램을 실행한 뒤, 남은 파일·레지스트리·바로가기와 제거하는 동안 임시 폴더에 새로 생긴 것을 검사해 보여 줍니다. 보고 골라서 백업 후 정리합니다." +
-                           (chosen.Count > 1 ? "\r\n여러 개는 차례로 제거한 뒤 남은 흔적을 결과창 하나로 모아 보여 줍니다(조용한 제거를 지원하는 프로그램은 창 없이)." : "") +
-                           "\r\n\r\n[일반 제거] 제거 프로그램만 실행하고 끝냅니다. 남은 흔적은 검사하지 않습니다."
-                };
-                var flow = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
-                var a = new Button { Text = "정밀 제거 (권장)", Width = 130, DialogResult = DialogResult.Yes };
-                var b = new Button { Text = "일반 제거", Width = 100, DialogResult = DialogResult.No };
-                var c = new Button { Text = "취소", Width = 80, DialogResult = DialogResult.Cancel };
-                flow.Controls.AddRange(new Control[] { c, b, a });
-                d.Controls.Add(help); d.Controls.Add(flow); d.Controls.Add(label);
-                d.AcceptButton = a; d.CancelButton = c; d.Shown += (s2, e2) => a.Focus();
-                if (dark) { d.BackColor = Color.FromArgb(35, 35, 35); d.ForeColor = Color.Gainsboro; }
-                Ui.Fit(d, true);
                 var result = d.ShowDialog(this);
+                quiet = ((CheckBox)d.Tag).Checked;
                 if (result == DialogResult.Yes) return true;
                 if (result == DialogResult.No) return false;
                 return null;
             }
+        }
+
+        /// <summary>제거 방식 창(화면 시험에서도 씀). Tag = 무인 제거 체크 상자.</summary>
+        internal static Form ModeForm(List<App> chosen, bool quietDefault, Font font, bool dark)
+        {
+            var d = new Form { Text = "제거 방식", Size = new Size(540, 310), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, Font = font };
+            var label = new Label { Dock = DockStyle.Top, Height = 40, Text = chosen.Count == 1 ? chosen[0].Name : chosen.Count + "개 프로그램: " + string.Join(", ", chosen.Take(3).Select(x => x.Name)) + (chosen.Count > 3 ? " …" : ""), Padding = new Padding(10, 10, 10, 0), AutoEllipsis = true };
+            var help = new Label
+            {
+                Dock = DockStyle.Fill, Padding = new Padding(10, 4, 10, 0),
+                Text = "[정밀 제거] (권장) 프로그램의 제거 프로그램을 실행한 뒤, 남은 파일·레지스트리·바로가기와 제거하는 동안 임시 폴더에 새로 생긴 것을 검사해 보여 줍니다. 보고 골라서 백업 후 정리합니다." +
+                       (chosen.Count > 1 ? "\r\n여러 개는 차례로 제거한 뒤 남은 흔적을 결과창 하나로 모아 보여 줍니다." : "") +
+                       "\r\n\r\n[일반 제거] 제거 프로그램만 실행하고 끝냅니다. 남은 흔적은 검사하지 않습니다."
+            };
+            // R5: 창 없이 제거할 수 있는 것
+            string kind; var can = chosen.Where(x => Silent.Command(x, out kind) != null).ToList(); int steam = chosen.Count(x => x.Steam.Length > 0);
+            var box = new CheckBox { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(12, 0, 8, 0), Enabled = can.Count > 0, Checked = quietDefault && can.Count > 0,
+                Text = chosen.Count == 1 ? (can.Count == 1 ? "창 없이 자동으로 제거 (묻는 창 없이 기본값으로 진행)" : steam > 0 ? "Steam 게임은 Steam이 확인 창을 띄웁니다" : "이 제거 프로그램은 창 없이 제거할 수 없습니다(직접 눌러야 함)")
+                    : "창 없이 자동으로 제거: " + can.Count + "개 가능" + (can.Count < chosen.Count ? ", " + (chosen.Count - can.Count) + "개는 창이 떠서 직접 눌러야 함" : "") + " — 제거하는 동안 PC를 계속 쓸 수 있습니다" };
+            var flow = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+            var a = new Button { Text = "정밀 제거 (권장)", Width = 130, DialogResult = DialogResult.Yes };
+            var b = new Button { Text = "일반 제거", Width = 100, DialogResult = DialogResult.No };
+            var c = new Button { Text = "취소", Width = 80, DialogResult = DialogResult.Cancel };
+            flow.Controls.AddRange(new Control[] { c, b, a });
+            d.Controls.Add(help); d.Controls.Add(box); d.Controls.Add(flow); d.Controls.Add(label); d.Tag = box;
+            d.AcceptButton = a; d.CancelButton = c; d.Shown += (s2, e2) => a.Focus();
+            if (dark) { d.BackColor = Color.FromArgb(35, 35, 35); d.ForeColor = Color.Gainsboro; }
+            Ui.Fit(d, true);
+            return d;
         }
 
         /// <summary>제거 프로그램 하나 실행(작업 스레드). trace가 있으면 하위 프로세스 위치를 기록하고 끝난 뒤 새로 생긴 항목을 찾습니다.</summary>
@@ -51,22 +65,29 @@ namespace CleanUninstaller
             finally { Engine.Tracing = null; if (trace != null) trace.Finish(); }
         }
 
+        /// <summary>제거 실행. Steam 게임은 Steam의 확인을 기다리므로 취소할 수 있게 합니다.</summary>
+        Task<int> RunRemove(string title, App a, bool quiet, UninstallTrace trace)
+        {
+            return Run(title + (a.Steam.Length > 0 ? " — Steam 창에서 [제거]를 누르세요" : ""), a.Steam.Length > 0, (t, p) => { Engine.RemoveCancel = t; try { return RunUninstall(a, quiet, trace); } finally { Engine.RemoveCancel = default(CancellationToken); } });
+        }
+
         async Task RemoveSelected(bool batch, bool unused, bool? preset = null)
         {
             List<App> chosen; if (!Ready(out chosen)) return; // I11: 조용히 끝나지 않게
             if (!batch && chosen.Count > 1) batch = true;
             if (chosen.Any(a => a.Protected)) { Info("보호 항목이 선택되어 있습니다. 선택을 해제하세요."); return; }
-            bool? mode = preset ?? AskMode(chosen);
+            bool quiet = false; bool? mode = preset ?? AskMode(chosen, batch, out quiet);
             if (mode == null) return;
             bool precise = mode.Value;
             Engine.Log("제거 방식: " + (precise ? "정밀 제거" : "일반 제거") + " — " + string.Join(", ", chosen.Select(x => x.Name)));
-            if (precise && chosen.Count > 1) { await RemoveManyPrecise(chosen, batch); await Reload(); OfferReboot(); return; }
+            if (precise && chosen.Count > 1) { await RemoveManyPrecise(chosen, quiet); await Reload(); OfferReboot(); return; }
             foreach (var a in chosen)
             {
                 try
                 {
                     var trace = precise && !a.Store ? UninstallTrace.Begin() : null;
-                    var exit = await Run("제거 프로그램 실행 중: " + a.Name, false, (t, p) => RunUninstall(a, batch, trace));
+                    var exit = await RunRemove("제거 프로그램 실행 중: " + a.Name, a, quiet, trace);
+                    if (a.Steam.Length > 0 && exit == 1602) { Info("Steam에서 제거하지 않았거나 취소했습니다. 흔적을 검사하지 않습니다.\r\n" + a.Name); continue; }
                     if (exit != 0 && exit != 3010 && exit != 1641)
                     {
                         // P2-F: 제거 프로그램이 실패했고 아직 목록에 있으면 강제 제거를 제안(취소한 경우는 [아니요])
@@ -77,7 +98,7 @@ namespace CleanUninstaller
                     }
                     if (exit == 3010 || exit == 1641) { Engine.NeedReboot("제거 프로그램이 재부팅이 필요하다고 알림: " + a.Name + " — 재부팅 뒤 [도구 → 삭제된 프로그램 흔적 검사]"); continue; }
                     await Reload();
-                    if (!a.Store && precise) { await RemoveChildren(a, batch); await Inspect(a, false, true, trace); }
+                    if (!a.Store && precise) { await RemoveChildren(a, quiet); await Inspect(a, false, true, trace); }
                     else Info("일반 제거 종료 코드: " + exit + "\r\n설치 목록을 갱신했습니다.");
                 }
                 catch (Exception e)
@@ -125,18 +146,28 @@ namespace CleanUninstaller
         async Task RemoveManyPrecise(List<App> chosen, bool quiet)
         {
             var done = new List<Tuple<App, UninstallTrace>>(); var skipped = new List<string>(); int i = 0;
-            foreach (var a in chosen)
+            var retry = new List<App>(); // R5: 창 없이 제거하지 못한 것
+            var queue = new Queue<App>(chosen); bool again = false;
+            while (queue.Count > 0 || (!again && retry.Count > 0))
             {
+                if (queue.Count == 0)
+                {
+                    again = true;
+                    if (!Ask("창 없이 제거하지 못한 프로그램 " + retry.Count + "개:\r\n" + string.Join("\r\n", retry.Take(10).Select(x => "• " + x.Name)) + "\r\n\r\n제거 창을 띄워 다시 해 볼까요?")) break;
+                    foreach (var x in retry) { queue.Enqueue(x); skipped.RemoveAll(y => y.StartsWith(x.Name + " — ")); }
+                    quiet = false; i = 0; continue;
+                }
+                var a = queue.Dequeue(); int total = again ? retry.Count : chosen.Count; string sk; bool silent = quiet && Silent.Command(a, out sk) != null;
                 i++;
                 try
                 {
                     var trace = a.Store ? null : UninstallTrace.Begin();
-                    var exit = await Run("제거 " + i + "/" + chosen.Count + ": " + a.Name, false, (t, p) => RunUninstall(a, quiet, trace));
+                    var exit = await RunRemove("제거 " + i + "/" + total + ": " + a.Name, a, quiet, trace);
                     if (exit == 3010 || exit == 1641) { skipped.Add(a.Name + " — 재부팅 필요: 재부팅 뒤 [도구 → 삭제된 프로그램 흔적 검사]로 확인"); Engine.NeedReboot("제거 프로그램이 재부팅이 필요하다고 알림: " + a.Name); continue; }
-                    if (exit != 0) { skipped.Add(a.Name + " — 제거 종료 코드 " + exit + "(취소 또는 실패): 흔적 검사 안 함"); continue; }
+                    if (exit != 0) { if (silent && Engine.Present(a)) retry.Add(a); skipped.Add(a.Name + " — 제거 종료 코드 " + exit + "(취소 또는 실패): 흔적 검사 안 함"); continue; }
                     if (a.Store) { skipped.Add(a.Name + " — 스토어 앱: Windows가 정리하므로 흔적 검사 안 함"); continue; }
                     await Reload();
-                    if (Engine.Present(a)) { skipped.Add(a.Name + " — 설치 등록이 아직 남아 있음(제거 창을 닫았거나 재부팅 필요): 흔적 검사 안 함"); continue; }
+                    if (Engine.Present(a)) { if (silent) retry.Add(a); skipped.Add(a.Name + " — 설치 등록이 아직 남아 있음(제거 창을 닫았거나 재부팅 필요): 흔적 검사 안 함"); continue; }
                     await RemoveChildren(a, quiet);
                     done.Add(Tuple.Create(a, trace));
                 }
@@ -164,6 +195,7 @@ namespace CleanUninstaller
                     result += await OfferEmpty(await Run("빈 제작사 폴더 확인", false, (t, p) => Engine.EmptyParents(picked, Engine.Desktop(t))));
                     rep = await Run("정리 후 재검사", true, (t, p) => ScanMany(done, t, p));
                     int left = rep.Hits.Count(x => x.Allowed);
+                    foreach (var x in done) DropInstall(x.Item1, rep);
                     Info(result + "\r\n\r\n정리 후 재검사: 남은 후보 " + rep.Hits.Count + "개 (정리 가능 " + left + "개)");
                     if (left == 0 || !Ask("정리 가능한 후보 " + left + "개가 남아 있습니다. 결과를 다시 볼까요?")) break;
                 }

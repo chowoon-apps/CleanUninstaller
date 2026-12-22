@@ -12,7 +12,7 @@ function Get-GitHub($repo, $pattern) {
 $apps = @(
   @{ Name = 'Notepad++ (NSIS)'; Args = '/S'; Url = { Get-GitHub 'notepad-plus-plus/notepad-plus-plus' '^npp\..*Installer\.x64\.exe$' } },
   @{ Name = 'WinMerge (Inno Setup)'; Args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'; Url = { Get-GitHub 'WinMerge/winmerge' '^WinMerge-.*-x64-Setup\.exe$' } },
-  @{ Name = 'KeePassXC (MSI)'; Args = '/qn /norestart'; Url = { Get-GitHub 'keepassxreboot/keepassxc' '\.msi$' } },
+  @{ Name = 'KeePassXC (MSI)'; Args = '/qn /norestart'; Url = { Get-GitHub 'keepassxreboot/keepassxc' '(Win64|x64|amd64|x86_64)\.msi$' } },
   @{ Name = 'Neovim (MSI)'; Args = '/qn /norestart'; Url = { Get-GitHub 'neovim/neovim' '^nvim-win(64|-x86_64)\.msi$' } },
   @{ Name = 'ShareX (Inno Setup)'; Args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NORUN'; Url = { Get-GitHub 'ShareX/ShareX' '^ShareX-.*setup.*\.exe$' } },
   @{ Name = 'Everything (NSIS)'; Args = '/S'; Url = { $p = (Invoke-WebRequest 'https://www.voidtools.com/downloads/' -UseBasicParsing).Content; 'https://www.voidtools.com/' + [regex]::Match($p, 'Everything-[\d.]+\.x64-Setup\.exe').Value } },

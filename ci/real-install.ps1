@@ -12,7 +12,8 @@ function Get-GitHub($repo, $pattern) {
 $apps = @(
   @{ Name = 'Notepad++ (NSIS)'; Args = '/S'; Url = { Get-GitHub 'notepad-plus-plus/notepad-plus-plus' '^npp\..*Installer\.x64\.exe$' } },
   @{ Name = 'WinMerge (Inno Setup)'; Args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'; Url = { Get-GitHub 'WinMerge/winmerge' '^WinMerge-.*-x64-Setup\.exe$' } },
-  @{ Name = 'KeePassXC (MSI)'; Args = '/qn /norestart'; Url = { Get-GitHub 'keepassxreboot/keepassxc' '-Win64\.msi$' } },
+  @{ Name = 'KeePassXC (MSI)'; Args = '/qn /norestart'; Url = { Get-GitHub 'keepassxreboot/keepassxc' '\.msi$' } },
+  @{ Name = 'Neovim (MSI)'; Args = '/qn /norestart'; Url = { Get-GitHub 'neovim/neovim' '^nvim-win(64|-x86_64)\.msi$' } },
   @{ Name = 'ShareX (Inno Setup)'; Args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NORUN'; Url = { Get-GitHub 'ShareX/ShareX' '^ShareX-.*setup.*\.exe$' } },
   @{ Name = 'Everything (NSIS)'; Args = '/S'; Url = { $p = (Invoke-WebRequest 'https://www.voidtools.com/downloads/' -UseBasicParsing).Content; 'https://www.voidtools.com/' + [regex]::Match($p, 'Everything-[\d.]+\.x64-Setup\.exe').Value } },
   @{ Name = 'VLC (NSIS)'; Args = '/L=1042 /S'; Url = { $b = 'https://download.videolan.org/pub/videolan/vlc/last/win64/'; $p = (Invoke-WebRequest $b -UseBasicParsing).Content; $b + [regex]::Match($p, 'vlc-[\d.]+-win64\.exe').Value } }
@@ -27,6 +28,7 @@ foreach ($a in $apps) {
     Write-Host "받음: $($a.Name) $([math]::Round((Get-Item $f).Length/1MB,1)) MB / 서명 $((Get-AuthenticodeSignature $f).Status)"; $lines += "$($a.Name)|$f|$($a.Args)"
   } catch { Write-Host "건너뜀(받기 실패): $($a.Name) — $_" }
 }
+if (-not ($lines -match "\(MSI\)")) { Write-Host "INFO MSI 프로그램을 받지 못해 MSI 방식은 이번에 확인하지 못함" }
 if ($lines.Count -eq 0) { Write-Host 'INFO 받은 프로그램이 없어 실제 설치 시험 생략'; exit 0 }
 $list = Join-Path $dir 'list.txt'; [IO.File]::WriteAllLines($list, $lines); $report = Join-Path $dir 'report.txt'
 $env:CU_SELFTEST_FIXTURES = '1'

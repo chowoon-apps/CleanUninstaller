@@ -234,6 +234,7 @@ namespace CleanUninstaller
                 else if (kind == "바로가기" && links.ContainsKey(path) && dirs.Any(d => Engine.Under(links[path], d))) why = "바로가기 대상이 프로그램 폴더";
                 else if (root.Type == "바로가기" && x.Item2 && links.Any(l => Engine.Under(l.Key, path) && dirs.Any(d => Engine.Under(l.Value, d)))) why = "바로가기 대상이 프로그램 폴더";
                 else if (rel.Split('\\').Any(nameHit) || nameHit(Path.GetFileNameWithoutExtension(path))) why = "이름 일치";
+                if (why == null && known != null && known.Items.Any(k => k.Sure && k.Kind == kind && string.Equals(k.Path, path, StringComparison.OrdinalIgnoreCase))) why = "설치 기록";
                 if (root.Type == "시스템")
                 {
                     if (x.Item2 || Regex.IsMatch(path, @"\\(LogFiles|config|Tasks|sru|wbem|spool|catroot2?)(\\|$)|\.(log|etl|dat|tmp|evtx|cat)$", RegexOptions.IgnoreCase) || Engine.SharedRuntime(path)) { found.Dropped++; continue; }
@@ -260,7 +261,7 @@ namespace CleanUninstaller
                     try { WalkReg(top, r.Item1, r.Item2, "", long.MaxValue, saved, found, t, 0); } finally { RegCloseKey(top); }
                 }
             }
-            Classify(found, dirs, nameHit);
+            Classify(found, dirs, nameHit, keys, known);
             rec.Items = found.Items.OrderBy(i => i.Kind).ThenBy(i => i.Path, StringComparer.OrdinalIgnoreCase).ToList(); rec.Dropped = found.Dropped; rec.Dirs = dirs;
             return rec;
         }
@@ -292,7 +293,7 @@ namespace CleanUninstaller
                 string full = rel.Length == 0 ? k.Item1 : rel + "\\" + k.Item1;
                 if (root == "Software" && rel.Length == 0 && string.Equals(k.Item1, "Classes", StringComparison.OrdinalIgnoreCase)) continue; // 따로 봄
                 int area = svc ? 2 : RegArea(soft(full)); if (area == 0) continue;
-                if (fresh.Contains(k.Item1)) { if (area == 2) NewKey(hive, root, full, svc, found); continue; }
+                if (fresh.Contains(k.Item1)) { if (area == 2) NewTree(hive, root, full, svc, found, 0); continue; }
                 if (svc) continue; // 있던 서비스 안의 변화는 보지 않음
                 IntPtr sub; if (RegOpenKeyEx(key, k.Item1, 0, 0x20019 | 0x100, out sub) != 0) continue;
                 try { WalkReg(sub, hive, root, full, k.Item2, savedRoot, found, t, depth + 1); } finally { RegCloseKey(sub); }
@@ -304,6 +305,20 @@ namespace CleanUninstaller
         {
             i.Hive = hive.ToString(); i.View = RegistryView.Registry64.ToString(); i.Path = full;
             if (hive == RegistryHive.LocalMachine && full.StartsWith(@"SOFTWARE\WOW6432Node\", StringComparison.OrdinalIgnoreCase)) { i.View = RegistryView.Registry32.ToString(); i.Path = @"SOFTWARE\" + full.Substring(21); }
+        }
+
+        /// <summary>새 키. 여러 프로그램이 함께 쓰는 묶음 키(Classes\Directory, App Paths 등)가 처음 생긴 경우에는 통째로 기록하지 않고 안쪽을 따로 기록합니다.</summary>
+        static void NewTree(RegistryHive hive, string root, string rel, bool svc, Found found, int depth)
+        {
+            var probe = new InstallItem(); Place(probe, hive, root + "\\" + rel);
+            if (svc || Engine.InstallKeyOk(hive, probe.View == "Registry32" ? RegistryView.Registry32 : RegistryView.Registry64, probe.Path, true)) { NewKey(hive, root, rel, svc, found); return; }
+            if (depth > 6 || (probe.View == "Registry32" && hive == RegistryHive.LocalMachine)) return; // WOW6432Node의 Clients·RegisteredApplications·App Paths 등은 64비트 키로 가는 연결 — 새 키가 아님
+            try
+            {
+                CompareValues(hive, root, rel, null, found);
+                using (var b = Engine.Base(hive, RegistryView.Registry64)) using (var k = b.OpenSubKey(root + "\\" + rel)) if (k != null) foreach (var n in k.GetSubKeyNames()) NewTree(hive, root, rel + "\\" + n, svc, found, depth + 1);
+            }
+            catch { }
         }
 
         static void NewKey(RegistryHive hive, string root, string rel, bool svc, Found found)
@@ -333,7 +348,7 @@ namespace CleanUninstaller
             using (var b = Engine.Base(hive, RegistryView.Registry64)) using (var k = b.OpenSubKey(full))
             {
                 if (k == null) return;
-                var old = new HashSet<string>(saved.GetValueNames(), StringComparer.OrdinalIgnoreCase);
+                var old = new HashSet<string>(saved == null ? new string[0] : saved.GetValueNames(), StringComparer.OrdinalIgnoreCase);
                 foreach (var n in k.GetValueNames())
                 {
                     string now = Engine.SaveValue(k, n), before = old.Contains(n) ? Engine.SaveValue(saved, n) : null;
@@ -346,7 +361,7 @@ namespace CleanUninstaller
         }
 
         /// <summary>레지스트리 변화가 이 프로그램 것인지: 폴더를 가리킴·이름 일치 → 그 등록을 가리키는 다른 등록(ProgID·CLSID·TypeLib)까지 이어서 확인.</summary>
-        static void Classify(Found found, List<string> dirs, Func<string, bool> nameHit)
+        static void Classify(Found found, List<string> dirs, Func<string, bool> nameHit, HashSet<string> keys, InstallRecord known)
         {
             var regs = found.Items.Where(i => i.Texts != null).ToList(); var tokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var exes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -360,6 +375,7 @@ namespace CleanUninstaller
                 else if (i.Kind == "서비스" && nameHit(last)) sure(i, "이름 일치");
                 else if (i.Kind == Engine.InstallValue && i.Value.Length > 0 && (nameHit(i.Value) || exes.Contains(i.Value))) sure(i, "값 이름 일치");
             }
+            if (known != null) foreach (var i in regs.Where(x => !x.Sure)) if (known.Items.Any(k => k.Sure && SameItem(k, i))) sure(i, "설치 기록"); // 제거 뒤 내용이 비워진 채 남은 키도 셈
             for (int pass = 0; pass < 3; pass++)
                 foreach (var i in regs.Where(x => !x.Sure))
                     if (i.Texts.Any(x => x.Length >= 5 && (tokens.Contains(x) || tokens.Any(k => k.StartsWith(@"Software\") && k.Length > 14 && x.StartsWith(k + "\\", StringComparison.OrdinalIgnoreCase))))) sure(i, "이 프로그램의 등록(형식·구성요소)을 가리킴");
@@ -369,8 +385,13 @@ namespace CleanUninstaller
                 bool topKey = i.Kind == Engine.InstallKey && i.Path.Count(c => c == '\\') == 1;
                 if (topKey || i.Kind == "서비스") i.Why = "설치하는 동안 새로 생김"; else { found.Items.Remove(i); found.Dropped++; }
             }
+            // 제품 이름과 정확히 같은 키가 아니면(제작사 키·묶음 키) 지금 안에 있는 것을 적어 둠 → 나중에 다른 프로그램이 추가했는지 확인용
+            foreach (var i in found.Items.Where(x => x.Kind == Engine.InstallKey && x.Sure && !keys.Contains(Engine.Norm(x.Path.Substring(x.Path.LastIndexOf('\\') + 1)))))
+                try { RegistryHive h; RegistryView v; Enum.TryParse(i.Hive, out h); Enum.TryParse(i.View, out v); using (var b = Engine.Base(h, v)) using (var k = b.OpenSubKey(i.Path)) i.Value = string.Join("|", Engine.KeyNames(k)); } catch { }
             foreach (var i in found.Items) i.Texts = null;
         }
+
+        internal static bool SameItem(InstallItem a, InstallItem b) { return a.Kind == b.Kind && string.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase) && a.Hive == b.Hive && a.View == b.View && (a.Kind == Engine.InstallKey || a.Kind == "폴더" || string.Equals(a.Value ?? "", b.Value ?? "", StringComparison.OrdinalIgnoreCase)); }
 
         static bool TraceName(string last, HashSet<string> exes) { var m = Regex.Match(last, @"^(.+)_RAS[A-Z0-9]+$", RegexOptions.IgnoreCase); return m.Success && exes.Contains(m.Groups[1].Value + ".exe"); }
     }

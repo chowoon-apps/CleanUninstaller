@@ -166,7 +166,7 @@ namespace CleanUninstaller
                 {
                     RegistryHive h = RegistryHive.LocalMachine; RegistryView v = RegistryView.Registry64;
                     if (!string.IsNullOrEmpty(i.Hive)) Enum.TryParse(i.Hive, out h); if (!string.IsNullOrEmpty(i.View)) Enum.TryParse(i.View, out v);
-                    var hit = new Hit { Kind = i.Kind, Path = i.Path, Hive = h, View = v, Reason = InstallReason, Ref = r.File ?? "", Src = "설치 기록 " + r.Date.ToString("yyyy-MM-dd"), Owner = a, Target = i.Kind == "폴더" || i.Kind == "파일" || i.Kind == "바로가기" ? "" : i.Value ?? "", Sure = i.Sure };
+                    var hit = new Hit { Kind = i.Kind, Path = i.Path, Hive = h, View = v, Reason = InstallReason, Ref = r.File ?? "", Src = "설치 기록 " + r.Date.ToString("yyyy-MM-dd"), Owner = a, Target = i.Kind == InstallValue || i.Kind == InstallRevert ? i.Value ?? "" : "", Sure = i.Sure };
                     if (InstallExists(hit, i) && !hits.Any(x => x.Kind == hit.Kind && x.Hive == hit.Hive && x.View == hit.View && CI.Equals(x.Path, hit.Path) && CI.Equals(x.Target, hit.Target))) hits.Add(hit);
                 }
             return hits;
@@ -263,6 +263,11 @@ namespace CleanUninstaller
                     foreach (var o in c.Others.Where(o => o.Location.Length > 3)) { int n = 0; if (Mentions(k, o.Location, ref n, 0)) return Block(out why, "다른 프로그램을 가리킴: " + o.Name); }
                     var live = Orphans.LivePath(k);
                     if (live != null && !rec.Dirs.Any(d => Overlap(d, live))) { why = "확인 필요: 설치할 때 생긴 키지만 지금 있는 파일·폴더를 가리킴(" + live + ")"; return Verdict.Confirm; }
+                    if (i.Value != null)
+                    {
+                        var known = new HashSet<string>(i.Value.Split('|'), CI); var extra = KeyNames(k).FirstOrDefault(x => !known.Contains(x));
+                        if (extra != null) { why = "확인 필요: 설치할 때 생긴 묶음 키지만, 설치 뒤 다른 등록이 추가됨(" + extra + ") — 다른 프로그램 것일 수 있음"; return Verdict.Confirm; }
+                    }
                     why = head + tail; return ok;
                 }
                 bool has = k != null && k.GetValueNames().Contains(h.Target, StringComparer.OrdinalIgnoreCase); string now = has ? SaveValue(k, h.Target) : null;
@@ -288,6 +293,14 @@ namespace CleanUninstaller
             foreach (var v in k.GetValueNames()) if (RefersTo(S(k, v), dir)) return true;
             if (depth < 5) foreach (var s in k.GetSubKeyNames()) using (var sk = k.OpenSubKey(s)) if (Mentions(sk, dir, ref n, depth + 1)) return true;
             return false;
+        }
+
+        /// <summary>키 안의 하위 키 이름(최대 4단계·500개). 설치 뒤 추가된 것이 있는지 비교용.</summary>
+        internal static List<string> KeyNames(RegistryKey k)
+        {
+            var r = new List<string>(); Action<RegistryKey, string, int> walk = null;
+            walk = (key, at, d) => { if (key == null || r.Count > 500) return; foreach (var n in key.GetSubKeyNames()) { var p = at.Length == 0 ? n : at + "\\" + n; r.Add(p); if (d < 3) try { using (var s = key.OpenSubKey(n)) walk(s, p, d + 1); } catch { } } };
+            walk(k, "", 0); return r;
         }
 
         static string ServiceFile(string img)

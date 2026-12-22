@@ -60,7 +60,7 @@ namespace CleanUninstaller
             string existing = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Zq9Existing" + tag), otherNew = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Zq9Unrelated" + tag);
             string lnkDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), A), ext = @"Software\Classes\.zq9" + tag, oldId = "OldZq9" + tag + ".doc", newId = A + ".doc", svc = "Zq9Svc" + tag;
             string unKey = Engine.Uninstall + "\\" + A, handler = @"SOFTWARE\Classes\*\shellex\ContextMenuHandlers\" + A, sysFile = Path.Combine(Engine.Sys, "zq9" + tag + ".dll");
-            InstallRecord rec = null; InstallSnapshot snap = null; Engine.BackupInfo bk = null;
+            string hosts = @"Software\Zq9Hosts" + tag; InstallRecord rec = null; InstallSnapshot snap = null; Engine.BackupInfo bk = null;
             Action<RegistryHive, RegistryView, string, string, object> set = (h, v, k, n, x) => { using (var b = Engine.Base(h, v)) using (var kk = b.CreateSubKey(k)) kk.SetValue(n, x); };
             Func<string, string, string> cu = (k, n) => { using (var b = Engine.Base(RegistryHive.CurrentUser, RegistryView.Registry64)) using (var kk = b.OpenSubKey(k)) return kk == null ? null : kk.GetValue(n) as string; };
             Func<RegistryHive, RegistryView, string, bool> has = (h, v, k) => { using (var b = Engine.Base(h, v)) using (var kk = b.OpenSubKey(k)) return kk != null; };
@@ -79,6 +79,7 @@ namespace CleanUninstaller
                 set(RegistryHive.LocalMachine, RegistryView.Registry64, @"SOFTWARE\RegisteredApplications", A, @"Software\" + V + "\\" + A + @"\Capabilities");
                 set(RegistryHive.CurrentUser, RegistryView.Registry64, @"Software\Classes\" + newId + @"\shell\open\command", "", "\"" + exe + "\" \"%1\""); set(RegistryHive.CurrentUser, RegistryView.Registry64, ext, "", newId);
                 set(RegistryHive.CurrentUser, RegistryView.Registry64, @"Software\Zq9Noise" + tag, "x", "y");
+                set(RegistryHive.CurrentUser, RegistryView.Registry64, hosts + @"\Hosts\" + A, "", exe); // 여러 프로그램이 함께 쓰는 묶음 키를 이 프로그램이 처음 만든 경우
                 Check(Sc("create " + svc + " binPath= \"\\\"" + exe + "\\\" -svc\" start= demand") == 0, "가짜 서비스 만들기");
                 // ── 비교 ──
                 sw.Restart(); rec = snap.Compare("", Quietly, CancellationToken.None); long t2 = sw.ElapsedMilliseconds;
@@ -89,10 +90,11 @@ namespace CleanUninstaller
                 sure("폴더", Path.Combine(pf, V), null); sure("폴더", common, null); sure("폴더", pd, null); sure("폴더", dot, null); sure("폴더", lnkDir, null);
                 sure(Engine.InstallKey, @"SOFTWARE\" + V, null); Check(rec.Items.Count(i => i.Path.Equals(@"SOFTWARE\" + V, StringComparison.OrdinalIgnoreCase)) == 2, "32비트 키도 따로 기록");
                 sure(Engine.InstallKey, @"SOFTWARE\Classes\CLSID\" + guid, null); sure(Engine.InstallKey, handler, null); sure(Engine.InstallKey, @"Software\Classes\" + newId, null);
-                sure(Engine.InstallValue, @"SOFTWARE\RegisteredApplications", A); sure(Engine.InstallRevert, ext, ""); sure("서비스", @"SYSTEM\CurrentControlSet\Services\" + svc, null);
+                sure(Engine.InstallValue, @"SOFTWARE\RegisteredApplications", A); sure(Engine.InstallRevert, ext, ""); sure(Engine.InstallKey, hosts, null); sure("서비스", @"SYSTEM\CurrentControlSet\Services\" + svc, null);
                 var u = find("폴더", otherNew, null); Check(u != null && !u.Sure, "관계없는 새 폴더는 불확실로"); u = find(Engine.InstallKey, @"Software\Zq9Noise" + tag, null); Check(u != null && !u.Sure, "관계없는 새 키는 불확실로");
                 u = find(Engine.SysFile, sysFile, null); Check(u != null && !u.Sure, "System32의 새 파일은 불확실로(직접 판단)");
                 Check(!rec.Items.Any(i => i.Path.StartsWith(existing, StringComparison.OrdinalIgnoreCase)), "있던 폴더 안의 관계없는 변화는 빠짐");
+                Check(!rec.Items.Any(i => i.Path.Equals(@"SOFTWARE\Clients", StringComparison.OrdinalIgnoreCase) || i.Path.Equals(@"SOFTWARE\RegisteredApplications", StringComparison.OrdinalIgnoreCase) && i.Kind == Engine.InstallKey), "32비트 연결 키를 새 키로 보지 않음");
                 Check(!rec.Items.Any(i => i.Path.IndexOf(@"\Uninstall\", StringComparison.OrdinalIgnoreCase) >= 0), "프로그램 목록 등록은 기록 항목이 아님");
                 Engine.SaveInstall(rec);
                 var a = Engine.Desktop(CancellationToken.None).First(x => x.Name == A);
@@ -120,8 +122,8 @@ namespace CleanUninstaller
                 // 설치 뒤 사용자가 연결을 다른 것으로 바꿨으면 되돌리지 않음
                 set(RegistryHive.CurrentUser, RegistryView.Registry64, ext, "", "UserChoice.doc");
                 var rep2 = Engine.Scan(a, Engine.Desktop(CancellationToken.None), CancellationToken.None, Quietly, false); var rv = rep2.Hits.First(h => h.Kind == Engine.InstallRevert); Check(rv.Verdict == Verdict.Blocked, "설치 뒤 사용자가 바꾼 값은 그대로 둠: " + rv.Why);
-                File.WriteAllText(Path.Combine(pf, V, "later.txt"), "x");
-                rep2 = Engine.Scan(a, Engine.Desktop(CancellationToken.None), CancellationToken.None, Quietly, false); var vf = rep2.Hits.First(h => h.Kind == "폴더" && h.Path.Equals(Path.Combine(pf, V), StringComparison.OrdinalIgnoreCase)); Check(vf.Verdict == Verdict.Confirm && Orphans.ForHit(vf) == Tier.Judge, "제작사 폴더에 나중에 다른 것이 생겼으면 직접 판단: " + vf.Why);
+                File.WriteAllText(Path.Combine(pf, V, "later.txt"), "x"); set(RegistryHive.CurrentUser, RegistryView.Registry64, hosts + @"\Hosts\OtherApp", "", "x");
+                rep2 = Engine.Scan(a, Engine.Desktop(CancellationToken.None), CancellationToken.None, Quietly, false); var vf = rep2.Hits.First(h => h.Kind == "폴더" && h.Path.Equals(Path.Combine(pf, V), StringComparison.OrdinalIgnoreCase)); Check(vf.Verdict == Verdict.Confirm && Orphans.ForHit(vf) == Tier.Judge, "제작사 폴더에 나중에 다른 것이 생겼으면 직접 판단: " + vf.Why); var vh = rep2.Hits.First(h => h.Kind == Engine.InstallKey && h.Path.Equals(hosts, StringComparison.OrdinalIgnoreCase)); Check(vh.Verdict == Verdict.Confirm && Orphans.ForHit(vh) == Tier.Judge, "묶음 키에 나중에 다른 프로그램이 등록했으면 직접 판단: " + vh.Why);
                 ok("R1·R2 설치 기록 왕복: 기록(" + t1 / 1000 + "초) → 비교(" + t2 / 1000 + "초) → 정리 " + pick.Count + "개 → 설치 전과 남은 차이 0개 → 복원, 바뀐 값 되돌리기, 불확실·사용자가 바꾼 값 보호");
             }
             finally
@@ -132,7 +134,7 @@ namespace CleanUninstaller
                 try { File.Delete(sysFile); } catch { }
                 foreach (var v in new[] { RegistryView.Registry64, RegistryView.Registry32 }) using (var b = Engine.Base(RegistryHive.LocalMachine, v)) foreach (var k in new[] { unKey, @"SOFTWARE\" + V, @"SOFTWARE\Classes\CLSID\" + guid, handler }) try { b.DeleteSubKeyTree(k, false); } catch { }
                 try { using (var b = Engine.Base(RegistryHive.LocalMachine, RegistryView.Registry64)) using (var k = b.OpenSubKey(@"SOFTWARE\RegisteredApplications", true)) k.DeleteValue(A, false); } catch { }
-                using (var b = Engine.Base(RegistryHive.CurrentUser, RegistryView.Registry64)) foreach (var k in new[] { ext, @"Software\Classes\" + oldId, @"Software\Classes\" + newId, @"Software\Zq9Noise" + tag }) try { b.DeleteSubKeyTree(k, false); } catch { }
+                using (var b = Engine.Base(RegistryHive.CurrentUser, RegistryView.Registry64)) foreach (var k in new[] { hosts, ext, @"Software\Classes\" + oldId, @"Software\Classes\" + newId, @"Software\Zq9Noise" + tag }) try { b.DeleteSubKeyTree(k, false); } catch { }
                 if (bk != null) try { Engine.DeleteBackup(bk.Dir); } catch { }
             }
             using (var us = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Registry64)) Check(!us.GetSubKeyNames().Any(n => n.StartsWith(InstallSnapshot.HivePrefix)), "비교용 레지스트리 사본이 남지 않음");

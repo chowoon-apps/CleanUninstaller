@@ -39,11 +39,12 @@ namespace CleanUninstaller
             {
                 Directory.CreateDirectory(dir); Directory.CreateDirectory(data); File.WriteAllText(Path.Combine(data, "cache.log"), "x"); File.Copy(Application.ExecutablePath, exe);
                 using (var b = Engine.Base(RegistryHive.CurrentUser, RegistryView.Registry64)) using (var k = b.CreateSubKey(Engine.Uninstall + "\\" + name)) { k.SetValue("DisplayName", name); k.SetValue("Publisher", "Zq9"); k.SetValue("InstallLocation", dir); k.SetValue("UninstallString", "\"" + exe + "\" --self-test-uninstall " + name); }
+                lock (Engine.RebootReasons) { log.AppendLine("     앞선 시험이 남긴 재부팅 이유 " + Engine.RebootReasons.Count + "개 비움"); Engine.RebootReasons.Clear(); } Engine.ExplorerRestart = false;
                 using (var f = new MainForm { NoAutoLoad = true })
                 {
                     f.AskHook = t => { asked.Add(t); return true; }; f.InfoHook = t => said.Add(t);
                     var click = new Timer { Interval = 300 }; click.Tick += (s, e) => { foreach (var o in Application.OpenForms.Cast<Form>().ToList()) { if (o is ResultForm) { windows++; ((ResultForm)o).TestClean(); } else if (o.Text == "제거 방식") { modes++; o.Close(); } } };
-                    var guard = new Timer { Interval = 80000 }; guard.Tick += (s, e) => { error = "시간 초과"; foreach (var o in Application.OpenForms.Cast<Form>().ToList()) o.Close(); };
+                    var guard = new Timer { Interval = 80000 }; guard.Tick += (s, e) => { error = "시간 초과 — 열린 창: " + string.Join(", ", Application.OpenForms.Cast<Form>().Select(o => o.Text)); foreach (var o in Application.OpenForms.Cast<Form>().ToList()) o.Close(); };
                     f.Shown += async (s, e) =>
                     {
                         try { click.Start(); guard.Start(); if (!await f.TestPick(name)) { error = "목록에서 찾지 못함"; return; } await f.RemoveSelected(false, false); status = f.TestStatus; }

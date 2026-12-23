@@ -71,16 +71,20 @@ namespace CleanUninstaller
             return Run(title + (a.Steam.Length > 0 ? " — Steam 창에서 [제거]를 누르세요" : ""), a.Steam.Length > 0, (t, p) => { Engine.RemoveCancel = t; try { return RunUninstall(a, quiet, trace); } finally { Engine.RemoveCancel = default(CancellationToken); } });
         }
 
-        async Task RemoveSelected(bool batch, bool unused, bool? preset = null)
+        internal async Task RemoveSelected(bool batch, bool unused, bool? preset = null, bool quietPreset = false)
         {
             List<App> chosen; if (!Ready(out chosen)) return; // I11: 조용히 끝나지 않게
             if (!batch && chosen.Count > 1) batch = true;
             if (chosen.Any(a => a.Protected)) { Info("보호 항목이 선택되어 있습니다. 선택을 해제하세요."); return; }
-            bool quiet = false; bool? mode = preset ?? AskMode(chosen, batch, out quiet);
+            // 1.2.1: 하나를 제거할 때는 방식을 묻지 않고 바로 정밀 제거(긱언인스톨러처럼). 여러 개는 지금처럼 방식 창 한 번.
+            bool quiet = quietPreset; bool? mode = preset ?? (batch ? AskMode(chosen, true, out quiet) : true);
             if (mode == null) return;
+            if (quietPreset) { string sk0; var cannot = chosen.Where(x => Silent.Command(x, out sk0) == null).ToList(); if (!Ask("창 없이 자동으로 제거할까요? 더 묻지 않고 바로 지웁니다.\r\n" + Names(chosen) + (cannot.Count > 0 ? "\r\n\r\n창 없이 제거할 수 없어 창이 뜨는 프로그램 " + cannot.Count + "개: " + string.Join(", ", cannot.Take(3).Select(x => x.Name)) : ""))) return; }
+            else if ((preset == false && chosen.Count > 1) || (chosen.Count == 1 && !AsksItself(chosen[0]))) { if (!Ask("제거할까요?\r\n" + Names(chosen) + (chosen.Count == 1 ? "\r\n\r\n제거 프로그램이 따로 묻지 않고 바로 지울 수 있어 먼저 확인합니다." : ""))) return; }
+            doneText = "";
             bool precise = mode.Value;
             Engine.Log("제거 방식: " + (precise ? "정밀 제거" : "일반 제거") + " — " + string.Join(", ", chosen.Select(x => x.Name)));
-            if (precise && chosen.Count > 1) { await RemoveManyPrecise(chosen, quiet); await Reload(); OfferReboot(); return; }
+            if (precise && chosen.Count > 1) { await RemoveManyPrecise(chosen, quiet); await Reload(); OfferReboot(); ShowDone(); return; }
             foreach (var a in chosen)
             {
                 try
@@ -98,8 +102,9 @@ namespace CleanUninstaller
                     }
                     if (exit == 3010 || exit == 1641) { Engine.NeedReboot("제거 프로그램이 재부팅이 필요하다고 알림: " + a.Name + " — 재부팅 뒤 [도구 → 삭제된 프로그램 흔적 검사]"); continue; }
                     await Reload();
+                    if (Engine.Present(a)) { Info("프로그램이 아직 목록에 남아 있습니다. 제거를 취소했거나 제거 프로그램이 아직 끝나지 않았습니다.\r\n" + a.Name + "\r\n\r\n남은 흔적은 검사하지 않았습니다."); continue; }
                     if (!a.Store && precise) { await RemoveChildren(a, quiet); await Inspect(a, false, true, trace); }
-                    else Info("일반 제거 종료 코드: " + exit + "\r\n설치 목록을 갱신했습니다.");
+                    else Done("✔ " + a.Name + ": 제거 완료" + (a.Store ? "" : " (남은 흔적은 검사하지 않음)"));
                 }
                 catch (Exception e)
                 {
@@ -111,7 +116,10 @@ namespace CleanUninstaller
             }
             await Reload();
             OfferReboot();
+            ShowDone();
         }
+
+        static string Names(List<App> l) { return string.Join("\r\n", l.Take(8).Select(x => "• " + x.Name)) + (l.Count > 8 ? "\r\n… 외 " + (l.Count - 8) + "개" : ""); }
 
         /// <summary>남은 하위 MSI 구성요소(확인된 것만) 정상 제거를 한 번 묻습니다.</summary>
         async Task RemoveChildren(App a, bool batch)
@@ -179,6 +187,7 @@ namespace CleanUninstaller
             try
             {
                 var rep = await Run("남은 흔적 검사", true, (t, p) => ScanMany(done, t, p));
+                if (!rep.Hits.Any(x => x.Allowed) && skipped.Count == 0) { foreach (var x in done) DropInstall(x.Item1, rep); Done("✔ 프로그램 " + done.Count + "개 제거 완료, 남은 흔적 없음"); return; }
                 while (true)
                 {
                     var r0 = rep;
@@ -189,15 +198,12 @@ namespace CleanUninstaller
                         if (d.ShowDialog(this) != DialogResult.OK || d.Chosen.Count == 0) break;
                         picked = d.Chosen;
                     }
-                    int keep = picked.Count(h => tiers.ContainsKey(h) && tiers[h] == Tier.Keep), confirm = picked.Count(h => h.Verdict == Verdict.Confirm), svc = picked.Count(h => h.Kind == "서비스");
-                    if (!Ask("선택한 " + picked.Count + "개 항목을 백업 후 정리할까요?" + (confirm > 0 ? "\r\n확인 필요 항목 " + confirm + "개가 포함되어 있습니다." : "") + (keep > 0 ? "\r\n주의: 유지 권장 항목 " + keep + "개(게임 저장 등)가 포함되어 있습니다." : "") + (svc > 0 ? "\r\n서비스 " + svc + "개를 중지한 뒤 삭제합니다." : "") + "\r\n모든 항목은 백업 후 정리되며 [도구 → 백업 관리]으로 되돌릴 수 있습니다." + Engine.NoBackupNote(picked) + Engine.LossNote(picked))) break;
+                    var question = CleanQuestion(picked, tiers); if (question != null && !Ask(question)) break;
                     var result = await Run("백업 및 정리", false, (t, p) => Engine.Cleanup(picked, Engine.Desktop(t), p));
                     result += await OfferEmpty(await Run("빈 제작사 폴더 확인", false, (t, p) => Engine.EmptyParents(picked, Engine.Desktop(t))));
                     rep = await Run("정리 후 재검사", true, (t, p) => ScanMany(done, t, p));
-                    int left = rep.Hits.Count(x => x.Allowed);
                     foreach (var x in done) DropInstall(x.Item1, rep);
-                    Info(result + "\r\n\r\n정리 후 재검사: 남은 후보 " + rep.Hits.Count + "개 (정리 가능 " + left + "개)");
-                    if (left == 0 || !Ask("정리 가능한 후보 " + left + "개가 남아 있습니다. 결과를 다시 볼까요?")) break;
+                    if (!AfterClean("프로그램 " + done.Count + "개", result, picked.Count, r0, rep)) break;
                 }
             }
             catch (OperationCanceledException) { Info("검사를 취소했습니다. 추가 삭제하지 않았습니다."); }

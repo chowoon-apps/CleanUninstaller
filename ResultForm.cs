@@ -27,6 +27,7 @@ namespace CleanUninstaller
         readonly bool partial;
         Action resetDefault;
         internal void ResetDefault() { if (resetDefault != null) resetDefault(); }
+        internal void TestClean() { del.PerformClick(); }
         internal void TestUncheck() { foreach (ListViewItem it in list.Items) it.Checked = false; }
         internal int CheckedCount { get { return list.CheckedItems.Count; } }
         readonly bool tiered; // 추천 단계 표시(묶음 결과창, 0.6.1부터 제거 후 결과창도)

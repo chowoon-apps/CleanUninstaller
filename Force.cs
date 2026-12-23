@@ -92,6 +92,7 @@ namespace CleanUninstaller
             try { await Inspect(a, true, false); }
             finally { a.ForceMode = false; }
             await Reload();
+            ShowDone();
         }
     }
 }

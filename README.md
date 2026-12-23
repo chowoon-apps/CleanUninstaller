@@ -47,7 +47,7 @@ Windows 11 x64용 한글 **프로그램 제거 + PC 정리 도구**입니다. �
 | `Programs.cs` | 프로그램 아이콘(DisplayIcon 번호·MSI 제품 아이콘·배율 크기), 마지막 실행 날짜(실행 기록·프리페치) |
 | `Advice.cs` | [삭제해도 될까?] 판단 카드(내장 설명표·디지털 서명·AI 질문 복사) |
 | `Trace.cs` | 제거하는 동안 임시 폴더에 새로 생긴 흔적 찾기 |
-| `Remove.cs` | 제거 흐름(제거 방식 창, 일괄 정밀 제거) |
+| `Remove.cs`, `Quick.cs` | 제거 흐름(하나는 바로 정밀 제거, 여러 개는 제거 방식 창·일괄 정밀 제거), 꼭 필요할 때만 묻기 |
 | `Records.cs`, `Clean110.cs` | 지운 프로그램을 가리키는 Windows 기록·끊어진 등록, ⚠ 표시 |
 | `Snapshot.cs`, `InstallRec.cs`, `InstallUi.cs` | 설치 전후 비교, 설치 기록으로 정리·복원, 화면 |
 | `Silent.cs`, `Steam.cs` | 창 없는 제거 종류 판별, Steam 게임 |

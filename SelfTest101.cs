@@ -194,6 +194,10 @@ namespace CleanUninstaller
                     // 1.2.2 Q5: 체크 1/2(일부) → 모두 체크 → 모두 해제, 정리 불가는 제외
                     var hc = r.HeadCheck; bool part = hc.CheckState == System.Windows.Forms.CheckState.Indeterminate; hc.Toggle(); int allOn = r.CheckedCount; hc.Toggle(); int allOff = r.CheckedCount; r.ResetDefault();
                     Check(part && allOn == 2 && allOff == 0, "1.2.2 머리글 체크 상자: 일부 " + part + ", 모두 " + allOn + ", 해제 " + allOff); Check(r.ColumnsFit, "1.2.2 결과창 열이 창 너비 안에 들어옴(가로 스크롤 없음)");
+                    r.TopMost = true; Pump(); var seen = hc.TestOnScreen(); Check(seen == "", "1.2.2 머리글 체크 상자가 화면에 보임: " + seen);
+                    hc.TestMouse(); int m1 = r.CheckedCount; hc.TestMouse(); int m2 = r.CheckedCount; r.ResetDefault();
+                    Check(m1 == 2 && m2 == 0, "1.2.2 마우스로 눌러 모두 선택 " + m1 + " → 해제 " + m2);
+                    ok("1.2.2 머리글 체크 상자: 실제 화면에 보임, 마우스로 모두 선택 → 모두 해제(정리 불가 제외)");
                     Check(first == 1 && none == 0 && r.CheckedCount == 1, "I7 결과창 기본값: 처음 체크 " + first + "개 → " + r.CheckedCount + "개");
                     r.Close();
                 }

@@ -941,6 +941,18 @@ namespace CleanUninstaller
                 f.DrawToBitmap(b, new System.Drawing.Rectangle(0, 0, f.Width, f.Height));
                 b.Save(path, System.Drawing.Imaging.ImageFormat.Png);
             }
+            // 1.2.2: 목록 화면은 실제로 보이는 모습도 저장(위 방식은 머리글 체크 상자를 그리지 못함)
+            string n = Path.GetFileName(path);
+            if (n.StartsWith("2-") || n.StartsWith("3b-") || n.StartsWith("4-"))
+            {
+                f.TopMost = true; Pump();
+                using (var b = new System.Drawing.Bitmap(f.Width, f.Height))
+                {
+                    using (var g = System.Drawing.Graphics.FromImage(b)) g.CopyFromScreen(f.Location, System.Drawing.Point.Empty, f.Size);
+                    b.Save(Path.Combine(Path.GetDirectoryName(path), "real-" + n), System.Drawing.Imaging.ImageFormat.Png);
+                }
+                f.TopMost = false;
+            }
         }
 
         /// <summary>

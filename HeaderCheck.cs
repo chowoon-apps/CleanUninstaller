@@ -34,11 +34,23 @@ namespace CleanUninstaller
             list = l; this.can = can; this.confirm = confirm; this.bulk = bulk;
             AutoCheck = false; ThreeState = true; Text = ""; AutoSize = false; TabStop = false; BackColor = Color.White; Size = new Size(15, 15); CheckAlign = ContentAlignment.MiddleCenter; AccessibleName = "전체 선택";
             Click += (s, e) => Toggle();
-            l.ColumnClick += (s, e) => { if (e.Column == 0) Toggle(); };
             l.ItemChecked += (s, e) => { if (!working) Sync(); };
-            l.HandleCreated += (s, e) => Place(); l.VisibleChanged += (s, e) => { if (l.Visible) { Place(); Sync(); } }; l.Resize += (s, e) => Place();
-            if (l.IsHandleCreated) Place();
+            l.HandleCreated += (s, e) => { hook.AssignHandle(l.Handle); Place(); }; l.HandleDestroyed += (s, e) => hook.ReleaseHandle(); l.VisibleChanged += (s, e) => { if (l.Visible) { Place(); Sync(); } }; l.Resize += (s, e) => Place();
+            hook = new Hook(this);
+            if (l.IsHandleCreated) { hook.AssignHandle(l.Handle); Place(); }
         }
+
+        /// <summary>목록을 스크롤하면 머리글과 함께 움직이도록 자리를 다시 맞춥니다.</summary>
+        sealed class Hook : NativeWindow
+        {
+            readonly HeaderCheck box; internal Hook(HeaderCheck b) { box = b; }
+            protected override void WndProc(ref Message m)
+            {
+                base.WndProc(ref m);
+                if (m.Msg == 0x0F /*WM_PAINT*/ || m.Msg == 0x114 || m.Msg == 0x115 || m.Msg == 0x20A) box.Place();
+            }
+        }
+        readonly Hook hook;
 
         /// <summary>머리글 가운데 높이에 놓고, 머리글이 다시 그려져도 덮이지 않게 합니다.</summary>
         void Place()
@@ -46,8 +58,34 @@ namespace CleanUninstaller
             if (!list.IsHandleCreated) return;
             var head = SendMessage(list.Handle, 0x101F /*LVM_GETHEADER*/, IntPtr.Zero, IntPtr.Zero); if (head == IntPtr.Zero) return;
             SetWindowLong(head, -16, GetWindowLong(head, -16) | 0x04000000 /*WS_CLIPSIBLINGS*/);
-            Rect r; int high = GetWindowRect(head, out r) ? r.B - r.T : 24; float k = Ui.Factor(list); int size = (int)(15 * k);
-            Bounds = new Rectangle((int)(5 * k), Math.Max(1, (high - size) / 2), size, size); BringToFront();
+            Rect r; if (!GetWindowRect(head, out r) || r.B <= r.T) return;
+            float k = Ui.Factor(list); int size = (int)(15 * k); var at = list.PointToClient(new Point(r.L, r.T));
+            var want = new Rectangle(at.X + (int)(5 * k), at.Y + Math.Max(1, (r.B - r.T - size) / 2), size, size);
+            if (Bounds != want) { Bounds = want; BringToFront(); }
+        }
+
+        [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+        [DllImport("user32.dll")] static extern void mouse_event(int flags, int x, int y, int data, IntPtr extra);
+
+        /// <summary>시험용: 실제 화면에서 체크 상자가 맨 위에 있고 그려져 있는지. 문제가 없으면 빈 글자.</summary>
+        internal string TestOnScreen()
+        {
+            var c = PointToScreen(new Point(Width / 2, Height / 2));
+            if (WindowFromPoint(c) != Handle) return "다른 창에 가려짐 " + Bounds;
+            using (var b = new Bitmap(Width, Height))
+            {
+                using (var g = Graphics.FromImage(b)) g.CopyFromScreen(PointToScreen(Point.Empty), Point.Empty, b.Size);
+                int dark = 0; for (int x = 0; x < b.Width; x++) for (int y = 0; y < b.Height; y++) if (b.GetPixel(x, y).GetBrightness() < 0.75f) dark++;
+                return dark < 10 ? "그려지지 않음(점 " + dark + "개)" : "";
+            }
+        }
+
+        /// <summary>시험용: 진짜 마우스로 누름.</summary>
+        internal void TestMouse()
+        {
+            Cursor.Position = PointToScreen(new Point(Width / 2, Height / 2)); Application.DoEvents();
+            mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero);
+            for (int i = 0; i < 6; i++) { System.Threading.Thread.Sleep(50); Application.DoEvents(); }
         }
 
         internal static CheckState StateOf(int all, int on) { return all == 0 || on == 0 ? CheckState.Unchecked : on >= all ? CheckState.Checked : CheckState.Indeterminate; }

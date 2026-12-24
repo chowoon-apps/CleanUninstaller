@@ -83,7 +83,7 @@ namespace CleanUninstaller
             foreach (var h in hits)
             {
                 string why = (h.Loss > 0 ? "⚠ 지우면: " + h.LossText + " · " : "") + (h.Why.Length > 0 ? h.Why : h.Reason); // 1.1.0 R7
-                var tip = (h.Loss > 0 ? "⚠ 지우면: " + h.LossText + "\r\n" : "") + "발견 근거: " + h.Reason + (h.Src.Length > 0 ? " (" + h.Src + ")" : "") + "\r\n판정: " + h.Why + (h.Target.Length > 0 ? "\r\n바로가기 대상: " + h.Target : "");
+                var tip = PathText(h) + "\r\n" + (h.Loss > 0 ? "⚠ 지우면: " + h.LossText + "\r\n" : "") + "발견 근거: " + h.Reason + (h.Src.Length > 0 ? " (" + h.Src + ")" : "") + "\r\n판정: " + h.Why + (h.Target.Length > 0 ? "\r\n바로가기 대상: " + h.Target : "");
                 ListViewItem it;
                 if (batch)
                 {
@@ -120,21 +120,19 @@ namespace CleanUninstaller
                 if (Chosen.Count == 0) { MessageBox.Show(this, "선택한 항목이 없습니다."); return; }
                 DialogResult = DialogResult.OK; Close();
             };
-            var detail = new Button { Text = "상세 검사 결과", Width = 120 };
-            detail.Click += (s, e) => MessageBox.Show(this, string.Join("\r\n", report.Notes.Concat(this.skipped.Select(x => "검사 제외: " + x)).Take(60)), "검사 범위");
-            var none = new Button { Text = "전체 해제", Width = 90 };
-            none.Click += (s, e) => { foreach (ListViewItem it in list.Items) it.Checked = false; };
-            var all = new Button { Text = "전체 선택", Width = 90 };
-            all.Click += (s, e) =>
+            // 1.2.2 Q7: 평소 쓸 일이 없는 검사 범위는 오른쪽 클릭 메뉴로
+            var menu = new ContextMenuStrip(); menu.Items.Add("검사 범위 보기", null, (s, e) => MessageBox.Show(this, string.Join("\r\n", this.skipped.Select(x => "검사 제외: " + x).Concat(report.Notes).Take(60)), "검사 범위")); list.ContextMenuStrip = menu;
+            // 1.2.2 Q5: 머리글 체크 상자로 전체 선택·해제
+            headCheck = HeaderCheck.Attach(list, it => ((Hit)it.Tag).Allowed, () =>
             {
-                if (tiered && hits.Any(h => h.Allowed && TierOf(h) == Tier.Keep) && MessageBox.Show(this, "유지 권장 항목 " + hits.Count(h => h.Allowed && TierOf(h) == Tier.Keep) + "개도 함께 선택됩니다. 계속할까요?", "전체 선택", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-                bulk = true; try { foreach (ListViewItem it in list.Items) if (((Hit)it.Tag).Allowed) it.Checked = true; } finally { bulk = false; }
-            };
+                int keeps = tiered ? hits.Count(h => h.Allowed && TierOf(h) == Tier.Keep) : 0;
+                return keeps == 0 || MessageBox.Show(this, "유지 권장 항목 " + keeps + "개도 함께 선택됩니다. 계속할까요?", "전체 선택", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            }, x => bulk = x);
             var initial = new HashSet<Hit>(list.Items.Cast<ListViewItem>().Where(i => i.Checked).Select(i => (Hit)i.Tag));
             var def = new Button { Text = "기본값", Width = 80 };
             resetDefault = () => { bulk = true; try { foreach (ListViewItem it in list.Items) it.Checked = initial.Contains((Hit)it.Tag); } finally { bulk = false; } };
             def.Click += (s, e) => resetDefault();
-            panel.Controls.AddRange(new Control[] { close, del, detail, none, all, def });
+            panel.Controls.AddRange(new Control[] { close, del, def });
             if (tiered)
             {
                 var rec = new Button { Text = "추천 항목 모두 선택", Width = 150, Image = list.SmallImageList.Images[(int)Tier.Recommend], TextImageRelation = TextImageRelation.ImageBeforeText };
@@ -145,12 +143,48 @@ namespace CleanUninstaller
             CancelButton = close;
             var tips = new ToolTip();
             tips.SetToolTip(del, "체크한 항목을 백업한 뒤 정리합니다. [도구 → 백업 관리]에서 되돌릴 수 있습니다.");
-            tips.SetToolTip(all, "정리할 수 있는 항목을 모두 체크합니다(회색 '정리 불가'는 제외).");
-            tips.SetToolTip(detail, "검사한 범위와 검사에서 뺀 항목을 봅니다.");
+            tips.SetToolTip(headCheck, "모두 선택 / 모두 해제(회색 '정리 불가'는 제외)");
             tips.SetToolTip(def, "체크를 처음 상태(창이 열렸을 때)로 되돌립니다.");
             if (dark) { BackColor = Color.FromArgb(35, 35, 35); ForeColor = Color.Gainsboro; list.BackColor = Color.FromArgb(30, 30, 30); list.ForeColor = Color.Gainsboro; }
             UpdateHead();
             Ui.Fit(this, true);
+            // 1.2.2 Q6: 경로·이유 열이 창 너비를 나눠 채움(가로 스크롤 없음), 긴 경로는 가운데를 줄여 끝(파일·값 이름)이 보이게
+            pathCol = batch ? 4 : tiered ? 3 : 2;
+            Shown += (s, e) => { FitCols(); headCheck.Sync(); }; list.Resize += (s, e) => { if (list.ClientSize.Width != lastWidth) FitCols(); };
+            list.ColumnWidthChanged += (s, e) => { if (!fitting && e.ColumnIndex == pathCol) ShortenPaths(); };
+        }
+
+        HeaderCheck headCheck; internal HeaderCheck HeadCheck { get { return headCheck; } }
+        int pathCol, lastWidth = -1; bool fitting;
+        internal bool ColumnsFit { get { return list.Columns.Cast<ColumnHeader>().Sum(c => c.Width) <= list.ClientSize.Width; } }
+
+        void FitCols()
+        {
+            if (!list.IsHandleCreated || list.ClientSize.Width <= 0) return;
+            fitting = true;
+            try
+            {
+                lastWidth = list.ClientSize.Width; int why = list.Columns.Count - 1;
+                int rest = lastWidth - 2 - list.Columns.Cast<ColumnHeader>().Where(c => c.Index != pathCol && c.Index != why).Sum(c => c.Width);
+                int path = Math.Max(120, rest / 2); list.Columns[pathCol].Width = path; list.Columns[why].Width = Math.Max(120, rest - path);
+            }
+            finally { fitting = false; }
+            ShortenPaths();
+        }
+
+        void ShortenPaths()
+        {
+            int width = list.Columns[pathCol].Width - (int)(14 * Ui.Factor(this));
+            foreach (ListViewItem it in list.Items) { var t = Shorten(PathText((Hit)it.Tag), x => TextRenderer.MeasureText(x, list.Font).Width <= width); if (it.SubItems[pathCol].Text != t) it.SubItems[pathCol].Text = t; }
+        }
+
+        /// <summary>앞 12글자쯤과 끝부분을 남기고 가운데를 …로.</summary>
+        internal static string Shorten(string text, Func<string, bool> fits)
+        {
+            if (text.Length < 20 || fits(text)) return text;
+            string head = text.Substring(0, 8) + "…"; int lo = 6, hi = text.Length - 9;
+            while (lo < hi) { int mid = (lo + hi + 1) / 2; if (fits(head + text.Substring(text.Length - mid))) lo = mid; else hi = mid - 1; }
+            return head + text.Substring(text.Length - lo);
         }
 
         void UpdateHead()
@@ -162,12 +196,12 @@ namespace CleanUninstaller
                 int rec = hits.Count(x => x.Allowed && TierOf(x) == Tier.Recommend), keep = hits.Count(x => x.Allowed && TierOf(x) == Tier.Keep);
                 int keepChosen = list.CheckedItems.Cast<ListViewItem>().Count(x => TierOf((Hit)x.Tag) == Tier.Keep);
                 head.Text = title + (partial ? " — 검사를 취소해서 일부만 검사함" : "") + "\r\n" +
-                    "발견 후보 " + hits.Count + "개 (정리 추천 " + rec + " · 유지 권장 " + keep + " · 정리 불가 " + blocked + ") / 조회 오류 " + report.Errors + "개" + (report.Truncated ? " / 일부 미검사" : "") + (skipped.Count > 0 ? " / 검사 제외 " + skipped.Count + "개([상세 검사 결과])" : "") + "\r\n" +
+                    "발견 후보 " + hits.Count + "개 (정리 추천 " + rec + " · 유지 권장 " + keep + " · 정리 불가 " + blocked + ") / 조회 오류 " + report.Errors + "개" + (report.Truncated ? " / ⚠ 검사 한도에 걸려 일부 미검사" : "") + (skipped.Count > 0 ? " / 검사 제외 " + skipped.Count + "개(오른쪽 클릭 → [검사 범위 보기])" : "") + "\r\n" +
                     "초록(정리 추천)은 미리 선택되어 있습니다. ⚠는 지우면 잃는 것이 있는 항목(이유 열 참고), 노랑(직접 판단)은 직접 고르세요." + (keep > 0 ? " 빨강(유지 권장)은 고를 때 한 번 더 묻습니다." : "") + "\r\n" +
                     "선택 " + chosen + "개" + (keepChosen > 0 ? " (유지 권장 " + keepChosen + "개 포함)" : "") + " — 정리하면 모두 백업 후 옮기며 [도구 → 백업 관리]으로 되돌릴 수 있습니다.";
             }
             else
-                head.Text = app.Name + "\r\n" + (after ? "제거 완료 / " : "") + "발견 후보 " + hits.Count + "개 (안전 " + safe + " · 확인 필요 " + confirm + " · 정리 불가 " + blocked + ") / 조회 오류 " + report.Errors + "개" + (report.Truncated ? " / 일부 미검사" : "") + "\r\n" +
+                head.Text = app.Name + "\r\n" + (after ? "제거 완료 / " : "") + "발견 후보 " + hits.Count + "개 (안전 " + safe + " · 확인 필요 " + confirm + " · 정리 불가 " + blocked + ") / 조회 오류 " + report.Errors + "개" + (report.Truncated ? " / ⚠ 검사 한도에 걸려 일부 미검사" : "") + "\r\n" +
                     (hits.Count == 0 ? "검사 범위 내 잔여물 발견 없음. 완전 제거 보장은 아닙니다." :
                      (tiered ? "초록(정리 추천)은 미리 선택되어 있습니다. ⚠는 지우면 잃는 것이 있는 항목(이유 열 참고), 노랑(직접 판단)은 이유를 보고 직접 고르세요. 회색은 정리 불가입니다." : "안전 항목은 미리 선택되어 있습니다. 주황색(확인 필요)은 이유를 보고 직접 선택하세요. 회색은 이유 열을 확인하세요.") + " 선택 " + chosen + "개");
             del.Enabled = chosen > 0;

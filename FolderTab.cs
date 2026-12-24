@@ -104,22 +104,26 @@ namespace CleanUninstaller
                         e.NewValue = CheckState.Unchecked;
             };
             fOrphan.ItemChecked += (s, e) => UpdateOrphanInfo();
+            // 1.2.2 Q5
+            oAll = HeaderCheck.Attach(fOrphan, it => { var o = OrphanOf(it); return o != null && o.Tier != Tier.Blocked; }, () =>
+            {
+                int keeps = fOrphan.Items.Cast<ListViewItem>().Count(it => { var o = OrphanOf(it); return o != null && o.Tier == Tier.Keep; });
+                return keeps == 0 || Ask("유지 권장 항목 " + keeps + "개도 함께 선택됩니다. 계속할까요?");
+            }, x => orphanBulk = x);
+            tips.SetToolTip(oAll, "모두 선택 / 모두 해제(회색 '정리 불가'는 제외)");
             fOrphanBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 36, Padding = new Padding(3), WrapContents = false };
             var bRec = new Button { Text = "추천 항목 모두 선택", Width = 150, Height = 28, Image = fOrphan.SmallImageList.Images[(int)Tier.Recommend], TextImageRelation = TextImageRelation.ImageBeforeText };
-            var bNone = new Button { Text = "전체 해제", Width = 85, Height = 28 };
             var bClean = new Button { Text = "선택한 흔적 정리…", Width = 140, Height = 28 };
             var bScan = new Button { Text = "검사", Width = 80, Height = 28 };
             bScan.Click += async (s, e) => await AnalyzeFolders();
             tips.SetToolTip(bScan, "이미 지운 프로그램이 남긴 폴더를 찾습니다(F5). 아무것도 지우지 않습니다.");
             tips.SetToolTip(bRec, "초록(정리 추천) 항목만 한 번에 체크합니다.");
-            tips.SetToolTip(bNone, "체크를 모두 풉니다(처음 상태 = 기본값).");
             tips.SetToolTip(bClean, "체크한(또는 선택한) 흔적을 검사해 결과창 하나로 보여 줍니다. 결과창에서 다시 골라야 정리되며, 모두 백업 후 정리합니다.");
             fOrphan.KeyDown += (s, e) => { if (e.Control && e.KeyCode == Keys.A) { foreach (ListViewItem it in fOrphan.Items) it.Selected = true; e.Handled = true; e.SuppressKeyPress = true; } };
             fOrphanInfo = new Label { AutoSize = true, Padding = new Padding(6, 8, 0, 0) };
             bRec.Click += (s, e) => { orphanBulk = true; try { foreach (ListViewItem it in fOrphan.Items) { var o = OrphanOf(it); if (o != null && o.Tier == Tier.Recommend) it.Checked = true; } } finally { orphanBulk = false; } };
-            bNone.Click += (s, e) => { foreach (ListViewItem it in fOrphan.Items) it.Checked = false; };
             bClean.Click += async (s, e) => await TraceMany(OrphanTargets());
-            fOrphanBar.Controls.AddRange(new Control[] { bScan, bRec, bNone, bClean, fOrphanInfo });
+            fOrphanBar.Controls.AddRange(new Control[] { bScan, bRec, bClean, fOrphanInfo });
             fTop.SelectedIndexChanged += (s, e) => ShowSubs();
 
             var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = 230 };
@@ -354,7 +358,7 @@ namespace CleanUninstaller
                 fOrphan.Items.Add(it);
             }
             var os = (Sorter)fOrphan.ListViewItemSorter; os.Col = 1; os.Desc = false; // 정리 추천 → 직접 판단 → 유지 권장 → 정리 불가, 같은 단계는 큰 순서
-            fOrphan.Sort(); fOrphan.EndUpdate(); FitNow(fOrphan); UpdateOrphanInfo();
+            fOrphan.Sort(); fOrphan.EndUpdate(); FitNow(fOrphan); oAll.Sync(); UpdateOrphanInfo();
         }
 
         string OrphanStatusLine()

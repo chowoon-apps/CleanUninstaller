@@ -15,6 +15,7 @@ namespace CleanUninstaller
         Label cSummary;
         Button cScan, cClean, cDetail;
         List<CleanCat> cats = Cleaner.Categories();
+        HeaderCheck cAll, oAll;
         readonly Dictionary<string, bool> cChecked = new Dictionary<string, bool>();
         bool cFilling, cReady; // cReady: 목록 창이 만들어진 뒤에만 채움(체크 상자 목록을 창 생성 전에 채우면 생성 중 체크 알림 때문에 멈출 수 있음 — 0.6.2 백업 관리 창과 같은 문제)
 
@@ -38,6 +39,7 @@ namespace CleanUninstaller
             cList.ItemChecked += (s, e) => { if (cFilling || !cReady) return; var c = (CleanCat)e.Item.Tag; cChecked[c.Id] = e.Item.Checked; CleanStatus(); };
             cList.SelectedIndexChanged += (s, e) => cDetail.Enabled = cList.SelectedItems.Count == 1 && ((CleanCat)cList.SelectedItems[0].Tag).Files.Count > 0;
             cList.DoubleClick += (s, e) => CleanDetail();
+            cAll = HeaderCheck.Attach(cList, it => true, null, null); tips.SetToolTip(cAll, "모두 선택 / 모두 해제(휴지통·다운로드 포함)"); // 1.2.2 Q5
             cScan.Click += async (s, e) => await ScanClean();
             cClean.Click += async (s, e) => await CleanSelected();
             cDetail.Click += (s, e) => CleanDetail();
@@ -69,7 +71,7 @@ namespace CleanUninstaller
                 }
             }
             finally { cList.EndUpdate(); cFilling = false; }
-            FitNow(cList);
+            FitNow(cList); cAll.Sync();
             CleanStatus();
         }
 

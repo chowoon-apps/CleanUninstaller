@@ -185,11 +185,15 @@ namespace CleanUninstaller
                 var rep = new Report();
                 rep.Hits.Add(new Hit { Kind = "폴더", Path = @"C:\Zq9\A", Verdict = Verdict.Safe, Allowed = true, Why = "안전", Reason = "등록 경로", Owner = owner });
                 rep.Hits.Add(new Hit { Kind = "폴더", Path = @"C:\Zq9\B", Verdict = Verdict.Confirm, Allowed = true, Why = "확인 필요", Reason = "이름 일치", Owner = owner });
+                rep.Hits.Add(new Hit { Kind = "폴더", Path = @"C:\Zq9\C", Verdict = Verdict.Blocked, Allowed = false, Why = "보호", Reason = "이름 일치", Owner = owner });
                 using (var r = new ResultForm(owner, rep, false, false, null))
                 {
                     r.Show(); System.Windows.Forms.Application.DoEvents();
                     int first = r.CheckedCount;
                     r.TestUncheck(); int none = r.CheckedCount; r.ResetDefault();
+                    // 1.2.2 Q5: 체크 1/2(일부) → 모두 체크 → 모두 해제, 정리 불가는 제외
+                    var hc = r.HeadCheck; bool part = hc.CheckState == System.Windows.Forms.CheckState.Indeterminate; hc.Toggle(); int allOn = r.CheckedCount; hc.Toggle(); int allOff = r.CheckedCount; r.ResetDefault();
+                    Check(part && allOn == 2 && allOff == 0, "1.2.2 머리글 체크 상자: 일부 " + part + ", 모두 " + allOn + ", 해제 " + allOff); Check(r.ColumnsFit, "1.2.2 결과창 열이 창 너비 안에 들어옴(가로 스크롤 없음)");
                     Check(first == 1 && none == 0 && r.CheckedCount == 1, "I7 결과창 기본값: 처음 체크 " + first + "개 → " + r.CheckedCount + "개");
                     r.Close();
                 }

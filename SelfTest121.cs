@@ -21,6 +21,8 @@ namespace CleanUninstaller
             Check((MainForm.CleanQuestion(new List<Hit> { a, b }, tiers) ?? "").Contains("1개가 포함"), "직접 판단 항목이 있으면 물음");
             a.Loss = 2; a.LossText = "게임 저장(진행 기록)이 사라짐"; Check((MainForm.CleanQuestion(new List<Hit> { a }, tiers) ?? "").Contains("⚠"), "되살리기 어려운 항목이 있으면 물음");
             Check(!MainForm.NeedsAttention("정리 성공 2개 / 실패 0개\r\n백업: x\r\n성공: 폴더 a") && MainForm.NeedsAttention("정리 성공 1개 / 실패 1개\r\n백업: x\r\n실패: 폴더 a") && MainForm.NeedsAttention("정리 성공 1개 / 실패 0개\r\n백업: x\r\n예약: 파일 a"), "실패·예약이 있을 때만 결과 창");
+            Check(HeaderCheck.StateOf(3, 0) == CheckState.Unchecked && HeaderCheck.StateOf(3, 1) == CheckState.Indeterminate && HeaderCheck.StateOf(3, 3) == CheckState.Checked && HeaderCheck.StateOf(0, 0) == CheckState.Unchecked, "1.2.2 머리글 체크 상자 상태");
+            var sh = ResultForm.Shorten(@"HKCU\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Store [C:\Games\X\game.exe]", x => x.Length <= 40); Check(sh.Length <= 40 && sh.StartsWith("HKCU") && sh.EndsWith(@"game.exe]"), "1.2.2 긴 경로는 끝이 보이게: " + sh);
             ok("1.2.1 규칙: 제거·정리 전에 꼭 필요할 때만 묻기");
         }
 

@@ -16,6 +16,9 @@ namespace CleanUninstaller
         [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
         [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
         [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);
+        [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, int cmd);
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, int flags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
         [StructLayout(LayoutKind.Sequential)] struct Rect { public int L, T, R, B; }
 
         readonly ListView list; readonly Func<ListViewItem, bool> can; readonly Func<bool> confirm; readonly Action<bool> bulk; bool working;
@@ -61,7 +64,9 @@ namespace CleanUninstaller
             Rect r; if (!GetWindowRect(head, out r) || r.B <= r.T) return;
             float k = Ui.Factor(list); int size = (int)(15 * k); var at = list.PointToClient(new Point(r.L, r.T));
             var want = new Rectangle(at.X + (int)(5 * k), at.Y + Math.Max(1, (r.B - r.T - size) / 2), size, size);
-            if (Bounds != want) { Bounds = want; BringToFront(); }
+            if (Bounds != want) Bounds = want;
+            // BringToFront()는 목록 안의 유일한 컨트롤이면 아무 일도 하지 않아 머리글 뒤에 가려짐 → Windows에 직접 맨 앞으로 요청
+            if (IsHandleCreated && GetWindow(Handle, 3 /*바로 앞 창*/) != IntPtr.Zero) SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x13 /*크기·위치·활성 그대로*/);
         }
 
         [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
@@ -71,7 +76,8 @@ namespace CleanUninstaller
         internal string TestOnScreen()
         {
             var c = PointToScreen(new Point(Width / 2, Height / 2));
-            if (WindowFromPoint(c) != Handle) return "다른 창에 가려짐 " + Bounds;
+            var top = WindowFromPoint(c);
+            if (top != Handle) { var name = new System.Text.StringBuilder(100); GetClassName(top, name, 100); return "다른 창에 가려짐: " + name + " " + Bounds + " 화면 " + c; }
             using (var b = new Bitmap(Width, Height))
             {
                 using (var g = Graphics.FromImage(b)) g.CopyFromScreen(PointToScreen(Point.Empty), Point.Empty, b.Size);

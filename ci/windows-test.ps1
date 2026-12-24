@@ -18,6 +18,9 @@ function Start-Test($dir, $arguments, $timeoutMs) {
 function Read-Report($path) { if (Test-Path $path) { Get-Content $path -Raw -Encoding utf8 } else { '(보고서 없음)' } }
 
 # 1) 자체 검사
+# 1.2.2: 실제 화면·마우스 시험을 가리는 시험 서버의 터미널 창을 최소화
+Add-Type -Namespace CuCi -Name Win -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);'
+foreach ($c in 'CASCADIA_HOSTING_WINDOW_CLASS', 'ConsoleWindowClass') { $h = [CuCi.Win]::FindWindow($c, [NullString]::Value); if ($h -ne [IntPtr]::Zero) { [void][CuCi.Win]::ShowWindow($h, 6); Write-Host "최소화: $c" } }
 $d = Join-Path $env:RUNNER_TEMP 'selftest'; $report = Join-Path $d 'report.txt'
 $env:CU_SELFTEST_FIXTURES = '1'
 $env:CU_SCREENS = Join-Path $env:RUNNER_TEMP 'screens'   # 0.6.1 I4: 주요 화면 그림(배율 100%·150% 흉내)

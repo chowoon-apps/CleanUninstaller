@@ -58,17 +58,17 @@ namespace CleanUninstaller
         }
 
         /// <summary>제거 프로그램 하나 실행(작업 스레드). trace가 있으면 하위 프로세스 위치를 기록하고 끝난 뒤 새로 생긴 항목을 찾습니다.</summary>
-        static int RunUninstall(App a, bool quiet, UninstallTrace trace)
+        static int RunUninstall(App a, bool quiet, UninstallTrace trace, IProgress<string> p)
         {
             Engine.Tracing = trace;
             try { return Engine.Remove(a, quiet); }
-            finally { Engine.Tracing = null; if (trace != null) trace.Finish(); }
+            finally { Engine.Tracing = null; if (trace != null) trace.Settle(p == null ? (Action<string>)null : p.Report, 20); }
         }
 
         /// <summary>제거 실행. Steam 게임은 Steam의 확인을 기다리므로 취소할 수 있게 합니다.</summary>
         Task<int> RunRemove(string title, App a, bool quiet, UninstallTrace trace)
         {
-            return Run(title + (a.Steam.Length > 0 ? " — Steam 창에서 [제거]를 누르세요" : ""), a.Steam.Length > 0, (t, p) => { Engine.RemoveCancel = t; try { return RunUninstall(a, quiet, trace); } finally { Engine.RemoveCancel = default(CancellationToken); } });
+            return Run(title + (a.Steam.Length > 0 ? " — Steam 창에서 [제거]를 누르세요" : ""), a.Steam.Length > 0, (t, p) => { Engine.RemoveCancel = t; try { return RunUninstall(a, quiet, trace, p); } finally { Engine.RemoveCancel = default(CancellationToken); } });
         }
 
         internal async Task RemoveSelected(bool batch, bool unused, bool? preset = null, bool quietPreset = false)

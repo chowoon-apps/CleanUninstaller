@@ -43,6 +43,7 @@ namespace CleanUninstaller
         {
             h.Loss = 0; h.LossText = "";
             if (!h.Allowed) return;
+            if (h.Reason == UninstallTrace.Reason && h.Verdict == Verdict.Safe) return; // 1.2.3: 제거 프로그램의 임시 폴더에는 잃을 설정이 없음
             try
             {
                 if (h.Kind == "폴더" && Directory.Exists(h.Path))

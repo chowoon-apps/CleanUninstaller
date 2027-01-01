@@ -68,6 +68,30 @@ namespace CleanUninstaller
                 Engine.Log("제거 중 생성 확인: 새 항목 " + Found.Count + "개, 하위 프로세스 " + Images.Count + "개" + (Found.Count > 0 ? " — " + string.Join(", ", Found.Select(f => Path.GetFileName(f.Item1))) : ""));
         }
 
+        /// <summary>
+        /// 1.2.3: 제거가 끝난 직후 부릅니다. 제거 프로그램이 새로 만든 임시 파일·폴더에서 아직 실행 중이면(제거 완료 창이 떠 있는 경우 등) 닫힐 때까지 기다린 뒤
+        /// 새로 생긴 항목을 다시 찾습니다. 설문 페이지(브라우저)나 다른 프로그램은 기다리지 않습니다. 시간 안에 닫히면 true.
+        /// </summary>
+        internal bool Settle(Action<string> say, int seconds)
+        {
+            Finish();
+            if (!StillOpen()) return true;
+            if (say != null) say("제거 프로그램이 아직 켜져 있습니다 — 제거 창을 닫으면 바로 흔적을 검사합니다(최대 " + seconds + "초 기다림)");
+            var w = System.Diagnostics.Stopwatch.StartNew(); bool open = true;
+            while (open && w.Elapsed.TotalSeconds < seconds) { System.Threading.Thread.Sleep(400); open = StillOpen(); }
+            if (!open) System.Threading.Thread.Sleep(1000); // 끝나면서 자기 임시 파일을 지울 시간
+            Engine.Log("제거 프로그램이 닫히기를 " + (int)w.Elapsed.TotalSeconds + "초 기다림: " + (open ? "아직 켜져 있음" : "닫힘"));
+            Finish();
+            return !open;
+        }
+
+        bool StillOpen()
+        {
+            var mine = Found.Where(f => f.Item3 != "실행 파일").ToList(); if (mine.Count == 0) return false;
+            var run = Engine.RunningImages();
+            return mine.Any(f => run.Any(i => f.Item2 ? Engine.Under(i, f.Item1) : string.Equals(i, f.Item1, StringComparison.OrdinalIgnoreCase)));
+        }
+
         string Evidence(string p, bool dir)
         {
             if (dir ? Images.Any(i => Engine.Under(i, p)) : Images.Contains(p)) return "실행";
@@ -129,7 +153,7 @@ namespace CleanUninstaller
             if (parts.Length < 2 || !long.TryParse(parts[0], out ticks)) return Block(out why, "제거 시각 기록 없음");
             DateTime created; try { created = dir ? Directory.GetCreationTime(h.Path) : File.GetCreationTime(h.Path); } catch { return Block(out why, "만든 시각 확인 불가"); }
             if (created < new DateTime(ticks).AddSeconds(-2)) return Block(out why, "제거 시작 전에 있던 항목");
-            var run = c.RunningUnder(h.Path, !dir); if (run != null) return Block(out why, "실행 중인 프로세스: " + Path.GetFileName(run));
+            var run = c.RunningUnder(h.Path, !dir); if (run != null) return Block(out why, parts[1] == "실행 파일" ? "실행 중인 프로세스: " + Path.GetFileName(run) : "제거 프로그램이 아직 켜져 있음 — 제거 창을 닫으면 보통 스스로 사라짐(남으면 다시 시작한 뒤 삭제 가능)");
             string nb = Movable(h.Path) ? "" : " — 이 드라이브(램디스크 등)는 백업 보관이 안 돼 백업 없이 삭제";
             if (parts[1] == "실행") { why = "안전: 제거하는 동안 제거 프로그램이 이 임시 " + (dir ? "폴더" : "파일") + "에서 실행됨(남은 제거 프로그램 복사본)" + nb; return Verdict.Safe; }
             if (parts[1] == "이름") { why = "안전: 제거하는 동안 임시 폴더에 새로 생긴 제거 프로그램 작업 폴더(Inno·NSIS 이름 형식)" + nb; return Verdict.Safe; }
